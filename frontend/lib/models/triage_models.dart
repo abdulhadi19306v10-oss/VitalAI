@@ -1,4 +1,4 @@
-// Strongly-typed clinical data models matching VitalAI FastAPI schemas.
+// Strongly-typed clinical data models matching VitalAI FastAPI v2 schemas.
 
 class SymptomItem {
   final String key;
@@ -23,14 +23,472 @@ class SymptomItem {
   }
 }
 
+class News2Summary {
+  final int score;
+  final String riskLevel;
+  final String tier; // LOW, MODERATE, HIGH, CRITICAL
+  final List<String> alerts;
+  final bool hasVitals;
+  final bool hasRedScore;
+  final Map<String, int> parameterScores;
+
+  const News2Summary({
+    this.score = 0,
+    this.riskLevel = 'Normal Physiological Range',
+    this.tier = 'LOW',
+    this.alerts = const [],
+    this.hasVitals = false,
+    this.hasRedScore = false,
+    this.parameterScores = const {},
+  });
+
+  factory News2Summary.fromJson(Map<String, dynamic> json) {
+    final rawParams = json['parameter_scores'] as Map? ?? const {};
+    return News2Summary(
+      score: (json['score'] as num? ?? 0).toInt(),
+      riskLevel: json['risk_level'] as String? ?? 'Normal Physiological Range',
+      tier: json['tier'] as String? ?? 'LOW',
+      alerts: List<String>.from(json['alerts'] as List? ?? const []),
+      hasVitals: json['has_vitals'] as bool? ?? false,
+      hasRedScore: json['has_red_score'] as bool? ?? false,
+      parameterScores: {
+        for (final e in rawParams.entries)
+          e.key.toString(): (e.value as num).toInt(),
+      },
+    );
+  }
+}
+
+class VitalsData {
+  final double? hr;
+  final double? bpSys;
+  final double? bpDia;
+  final double? spo2;
+  final double? temp;
+  final double? rr;
+
+  const VitalsData({
+    this.hr,
+    this.bpSys,
+    this.bpDia,
+    this.spo2,
+    this.temp,
+    this.rr,
+  });
+
+  bool get hasAny =>
+      hr != null ||
+      bpSys != null ||
+      bpDia != null ||
+      spo2 != null ||
+      temp != null ||
+      rr != null;
+
+  Map<String, dynamic> toJson() => {
+        if (hr != null) 'hr': hr,
+        if (bpSys != null) 'bp_sys': bpSys,
+        if (bpDia != null) 'bp_dia': bpDia,
+        if (spo2 != null) 'spo2': spo2,
+        if (temp != null) 'temp': temp,
+        if (rr != null) 'rr': rr,
+      };
+
+  factory VitalsData.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const VitalsData();
+    double? numVal(dynamic v) {
+      if (v == null) return null;
+      if (v is num) return v.toDouble();
+      return double.tryParse(v.toString());
+    }
+
+    return VitalsData(
+      hr: numVal(json['hr']),
+      bpSys: numVal(json['bp_sys']),
+      bpDia: numVal(json['bp_dia']),
+      spo2: numVal(json['spo2']),
+      temp: numVal(json['temp']),
+      rr: numVal(json['rr']),
+    );
+  }
+
+  /// Exact mirror of backend/logic/news2.py continuous thresholds for live preview.
+  News2Summary computeNews2Preview() {
+    if (!hasAny) return const News2Summary();
+    var score = 0;
+    final alerts = <String>[];
+    final params = <String, int>{};
+    var hasRed = false;
+    var hasDiaCrisis = false;
+
+    if (rr != null) {
+      final v = rr!;
+      int pts;
+      if (v <= 8.0) {
+        pts = 3;
+        alerts.add('Critical Bradypnea (${v.toStringAsFixed(0)} /min)');
+      } else if (v < 12.0) {
+        pts = 1;
+      } else if (v <= 20.0) {
+        pts = 0;
+      } else if (v <= 24.0) {
+        pts = 2;
+        alerts.add('Tachypnea (${v.toStringAsFixed(0)} /min)');
+      } else {
+        pts = 3;
+        alerts.add('Severe Tachypnea (${v.toStringAsFixed(0)} /min)');
+      }
+      score += pts;
+      params['rr'] = pts;
+      if (pts == 3) hasRed = true;
+    }
+
+    if (spo2 != null) {
+      final v = spo2!;
+      int pts;
+      if (v <= 91.0) {
+        pts = 3;
+        alerts.add('Critical Hypoxia (SpO2 ${v.toStringAsFixed(0)}%)');
+      } else if (v <= 93.0) {
+        pts = 2;
+        alerts.add('Hypoxia (SpO2 ${v.toStringAsFixed(0)}%)');
+      } else if (v <= 95.0) {
+        pts = 1;
+      } else {
+        pts = 0;
+      }
+      score += pts;
+      params['spo2'] = pts;
+      if (pts == 3) hasRed = true;
+    }
+
+    if (bpSys != null) {
+      final v = bpSys!;
+      int pts;
+      if (v <= 90.0) {
+        pts = 3;
+        alerts.add('Hypotensive Shock (${v.toStringAsFixed(0)} mmHg)');
+      } else if (v <= 100.0) {
+        pts = 2;
+        alerts.add('Hypotension (${v.toStringAsFixed(0)} mmHg)');
+      } else if (v <= 110.0) {
+        pts = 1;
+      } else if (v < 220.0) {
+        pts = 0;
+        if (v >= 180.0) {
+          alerts.add('Severe Hypertension (${v.toStringAsFixed(0)} mmHg)');
+        }
+      } else {
+        pts = 3;
+        alerts.add('Hypertensive Crisis (${v.toStringAsFixed(0)} mmHg)');
+      }
+      score += pts;
+      params['bp_sys'] = pts;
+      if (pts == 3) hasRed = true;
+    }
+
+    if (bpDia != null) {
+      final v = bpDia!;
+      if (v >= 120.0) {
+        hasDiaCrisis = true;
+        alerts.add('Hypertensive Crisis (Diastolic ${v.toStringAsFixed(0)} mmHg)');
+      } else if (v >= 110.0) {
+        alerts.add('Severe Diastolic HTN (${v.toStringAsFixed(0)} mmHg)');
+      }
+    }
+
+    if (hr != null) {
+      final v = hr!;
+      int pts;
+      if (v <= 40.0) {
+        pts = 3;
+        alerts.add('Critical Bradycardia (${v.toStringAsFixed(0)} BPM)');
+      } else if (v <= 50.0) {
+        pts = 1;
+      } else if (v <= 90.0) {
+        pts = 0;
+      } else if (v <= 110.0) {
+        pts = 1;
+      } else if (v <= 130.0) {
+        pts = 2;
+        alerts.add('Tachycardia (${v.toStringAsFixed(0)} BPM)');
+      } else {
+        pts = 3;
+        alerts.add('Severe Tachycardia (${v.toStringAsFixed(0)} BPM)');
+      }
+      score += pts;
+      params['hr'] = pts;
+      if (pts == 3) hasRed = true;
+    }
+
+    if (temp != null) {
+      final v = temp!;
+      int pts;
+      if (v <= 35.0) {
+        pts = 3;
+        alerts.add('Hypothermia (${v.toStringAsFixed(1)}°C)');
+      } else if (v <= 36.0) {
+        pts = 1;
+      } else if (v <= 38.0) {
+        pts = 0;
+      } else if (v <= 39.0) {
+        pts = 1;
+      } else {
+        pts = 2;
+        alerts.add('High Fever (${v.toStringAsFixed(1)}°C)');
+      }
+      score += pts;
+      params['temp'] = pts;
+      if (pts == 3) hasRed = true;
+    }
+
+    String tier;
+    String risk;
+    if (score >= 7 || hasDiaCrisis) {
+      tier = 'CRITICAL';
+      risk = 'High Clinical Risk (Emergency Response)';
+    } else if (score >= 5 || hasRed) {
+      tier = 'HIGH';
+      risk = 'Medium / Red-Score Clinical Risk (Urgent Medical Review)';
+    } else if (score >= 1 || alerts.isNotEmpty) {
+      tier = 'MODERATE';
+      risk = 'Low-Medium Clinical Risk (Clinical Assessment)';
+    } else {
+      tier = 'LOW';
+      risk = 'Normal Physiological Range';
+    }
+
+    return News2Summary(
+      score: score,
+      riskLevel: risk,
+      tier: tier,
+      alerts: alerts,
+      hasVitals: true,
+      hasRedScore: hasRed,
+      parameterScores: params,
+    );
+  }
+}
+
+class DemographicsData {
+  final String name;
+  final int? age;
+  final String sex;
+  final String smoking;
+  final bool pregnancy;
+  final List<String> comorbidities;
+
+  const DemographicsData({
+    this.name = '',
+    this.age,
+    this.sex = 'male',
+    this.smoking = 'never',
+    this.pregnancy = false,
+    this.comorbidities = const [],
+  });
+
+  bool get hasClinicalData =>
+      name.trim().isNotEmpty ||
+      age != null ||
+      smoking != 'never' ||
+      pregnancy ||
+      comorbidities.isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+        'name': name.trim(),
+        if (age != null) 'age': age,
+        'sex': sex,
+        'smoking': smoking,
+        'pregnancy': pregnancy,
+        'comorbidities': comorbidities,
+      };
+
+  factory DemographicsData.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const DemographicsData();
+    int? parseAge(dynamic v) {
+      if (v == null) return null;
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+      return int.tryParse(v.toString());
+    }
+
+    return DemographicsData(
+      name: json['name'] as String? ?? '',
+      age: parseAge(json['age']),
+      sex: json['sex'] as String? ?? 'male',
+      smoking: json['smoking'] as String? ?? 'never',
+      pregnancy: json['pregnancy'] as bool? ?? false,
+      comorbidities: List<String>.from(json['comorbidities'] as List? ?? const []),
+    );
+  }
+}
+
+class ChronologyData {
+  final String onset;
+  final String duration;
+
+  const ChronologyData({
+    this.onset = 'acute',
+    this.duration = '',
+  });
+
+  bool get hasCustomData => onset != 'acute' || duration.trim().isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+        'onset': onset,
+        'duration': duration.trim(),
+      };
+
+  factory ChronologyData.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const ChronologyData();
+    return ChronologyData(
+      onset: json['onset'] as String? ?? 'acute',
+      duration: json['duration'] as String? ?? '',
+    );
+  }
+}
+
+class ClinicalIntakeData {
+  final VitalsData vitals;
+  final DemographicsData demographics;
+  final ChronologyData chronology;
+  final List<String> allergies;
+  final List<String> contraindications;
+
+  const ClinicalIntakeData({
+    this.vitals = const VitalsData(),
+    this.demographics = const DemographicsData(),
+    this.chronology = const ChronologyData(),
+    this.allergies = const [],
+    this.contraindications = const [],
+  });
+
+  bool get hasAny =>
+      vitals.hasAny ||
+      demographics.hasClinicalData ||
+      chronology.hasCustomData ||
+      allergies.isNotEmpty ||
+      contraindications.isNotEmpty;
+
+  int get activeSectionCount {
+    var count = 0;
+    if (vitals.hasAny) count++;
+    if (demographics.hasClinicalData) count++;
+    if (chronology.hasCustomData) count++;
+    if (allergies.isNotEmpty || contraindications.isNotEmpty) count++;
+    return count;
+  }
+
+  ClinicalIntakeData copyWith({
+    VitalsData? vitals,
+    DemographicsData? demographics,
+    ChronologyData? chronology,
+    List<String>? allergies,
+    List<String>? contraindications,
+  }) {
+    return ClinicalIntakeData(
+      vitals: vitals ?? this.vitals,
+      demographics: demographics ?? this.demographics,
+      chronology: chronology ?? this.chronology,
+      allergies: allergies ?? this.allergies,
+      contraindications: contraindications ?? this.contraindications,
+    );
+  }
+}
+
+class SavedConsultationRecord {
+  final String id;
+  final String timestamp;
+  final String patientName;
+  final String primaryDisease;
+  final double primaryProbability;
+  final String urgency;
+  final String specialist;
+  final List<String> symptoms;
+  final List<String> absentSymptoms;
+  final VitalsData vitals;
+  final DemographicsData demographics;
+  final ChronologyData chronology;
+  final List<String> allergies;
+  final List<String> contraindications;
+  final int news2Score;
+  final String news2Tier;
+
+  const SavedConsultationRecord({
+    this.id = '',
+    this.timestamp = '',
+    this.patientName = 'Patient',
+    required this.primaryDisease,
+    this.primaryProbability = 0.0,
+    required this.urgency,
+    required this.specialist,
+    required this.symptoms,
+    this.absentSymptoms = const [],
+    this.vitals = const VitalsData(),
+    this.demographics = const DemographicsData(),
+    this.chronology = const ChronologyData(),
+    this.allergies = const [],
+    this.contraindications = const [],
+    this.news2Score = 0,
+    this.news2Tier = 'LOW',
+  });
+
+  Map<String, dynamic> toJson() => {
+        if (id.isNotEmpty) 'id': id,
+        if (timestamp.isNotEmpty) 'timestamp': timestamp,
+        'patient_name': patientName.trim().isEmpty ? 'Patient' : patientName.trim(),
+        'primary_disease': primaryDisease,
+        'primary_probability': primaryProbability,
+        'urgency': urgency,
+        'specialist': specialist,
+        'symptoms': symptoms,
+        'absent_symptoms': absentSymptoms,
+        'vitals': vitals.hasAny ? vitals.toJson() : null,
+        'demographics': demographics.toJson(),
+        'chronology': chronology.toJson(),
+        'allergies': allergies,
+        'contraindications': contraindications,
+        'news2_score': news2Score,
+        'news2_tier': news2Tier,
+      };
+
+  factory SavedConsultationRecord.fromJson(Map<String, dynamic> json) {
+    return SavedConsultationRecord(
+      id: json['id'] as String? ?? '',
+      timestamp: json['timestamp'] as String? ?? '',
+      patientName: json['patient_name'] as String? ?? 'Patient',
+      primaryDisease: json['primary_disease'] as String? ?? 'Unknown',
+      primaryProbability: (json['primary_probability'] as num? ?? 0).toDouble(),
+      urgency: json['urgency'] as String? ?? 'Low',
+      specialist: json['specialist'] as String? ?? 'General Physician',
+      symptoms: List<String>.from(json['symptoms'] as List? ?? const []),
+      absentSymptoms:
+          List<String>.from(json['absent_symptoms'] as List? ?? const []),
+      vitals: VitalsData.fromJson(json['vitals'] as Map<String, dynamic>?),
+      demographics:
+          DemographicsData.fromJson(json['demographics'] as Map<String, dynamic>?),
+      chronology:
+          ChronologyData.fromJson(json['chronology'] as Map<String, dynamic>?),
+      allergies: List<String>.from(json['allergies'] as List? ?? const []),
+      contraindications:
+          List<String>.from(json['contraindications'] as List? ?? const []),
+      news2Score: (json['news2_score'] as num? ?? 0).toInt(),
+      news2Tier: json['news2_tier'] as String? ?? 'LOW',
+    );
+  }
+}
+
 class ConsultationEntry {
   final DateTime timestamp;
   final Set<String> symptoms;
+  final Set<String> absentSymptoms;
+  final ClinicalIntakeData context;
   final PredictResponse response;
 
   const ConsultationEntry({
     required this.timestamp,
     required this.symptoms,
+    this.absentSymptoms = const {},
+    this.context = const ClinicalIntakeData(),
     required this.response,
   });
 }
@@ -43,6 +501,8 @@ class HealthStatus {
   final int nClasses;
   final bool llmTranslatorConfigured;
   final String? llmProvider;
+  final String? llmModel;
+  final bool localSttAvailable;
 
   const HealthStatus({
     required this.status,
@@ -52,6 +512,8 @@ class HealthStatus {
     required this.nClasses,
     this.llmTranslatorConfigured = false,
     this.llmProvider,
+    this.llmModel,
+    this.localSttAvailable = false,
   });
 
   factory HealthStatus.fromJson(Map<String, dynamic> json) {
@@ -64,6 +526,31 @@ class HealthStatus {
       llmTranslatorConfigured:
           json['llm_translator_configured'] as bool? ?? false,
       llmProvider: json['llm_provider'] as String?,
+      llmModel: json['llm_model'] as String?,
+      localSttAvailable: json['local_stt_available'] as bool? ?? false,
+    );
+  }
+}
+
+class TranscribeResponse {
+  final String transcript;
+  final String mode;
+  final String language;
+  final String note;
+
+  const TranscribeResponse({
+    required this.transcript,
+    required this.mode,
+    this.language = 'en',
+    this.note = '',
+  });
+
+  factory TranscribeResponse.fromJson(Map<String, dynamic> json) {
+    return TranscribeResponse(
+      transcript: json['transcript'] as String? ?? '',
+      mode: json['mode'] as String? ?? '',
+      language: json['language'] as String? ?? 'en',
+      note: json['note'] as String? ?? '',
     );
   }
 }
@@ -218,20 +705,28 @@ class FollowUpSymptom {
   final String displayName;
   final double separationScore;
   final String favors;
+  final String clinicalQuestion;
+  final String differentialContext;
 
   const FollowUpSymptom({
     required this.symptom,
     required this.displayName,
     required this.separationScore,
     required this.favors,
+    this.clinicalQuestion = '',
+    this.differentialContext = '',
   });
 
   factory FollowUpSymptom.fromJson(Map<String, dynamic> json) {
+    final disp = json['display_name'] as String;
     return FollowUpSymptom(
       symptom: json['symptom'] as String,
-      displayName: json['display_name'] as String,
+      displayName: disp,
       separationScore: (json['separation_score'] as num).toDouble(),
       favors: json['favors'] as String,
+      clinicalQuestion: json['clinical_question'] as String? ??
+          'Does the patient have ${disp.toLowerCase()}?',
+      differentialContext: json['differential_context'] as String? ?? '',
     );
   }
 }
@@ -265,6 +760,9 @@ class TriageOutcome {
   final List<String> precautions;
   final List<String> warnings;
   final bool differentialAlert;
+  final News2Summary? news2;
+  final List<String> demographicAlerts;
+  final List<String> contraindications;
 
   const TriageOutcome({
     required this.urgency,
@@ -275,6 +773,9 @@ class TriageOutcome {
     required this.precautions,
     required this.warnings,
     required this.differentialAlert,
+    this.news2,
+    this.demographicAlerts = const [],
+    this.contraindications = const [],
   });
 
   factory TriageOutcome.fromJson(Map<String, dynamic> json) {
@@ -288,6 +789,13 @@ class TriageOutcome {
       precautions: List<String>.from(json['precautions'] as List? ?? const []),
       warnings: List<String>.from(json['warnings'] as List? ?? const []),
       differentialAlert: json['differential_alert'] as bool? ?? false,
+      news2: json['news2'] != null
+          ? News2Summary.fromJson(json['news2'] as Map<String, dynamic>)
+          : null,
+      demographicAlerts:
+          List<String>.from(json['demographic_alerts'] as List? ?? const []),
+      contraindications:
+          List<String>.from(json['contraindications'] as List? ?? const []),
     );
   }
 }

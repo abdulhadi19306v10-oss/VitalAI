@@ -1,18 +1,26 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/triage_models.dart';
 import '../services/file_saver.dart';
+import '../services/report_printer.dart';
 import '../services/vital_api_client.dart';
+import '../widgets/clinical_context_panel.dart';
+import '../widgets/history_drawer.dart';
 import '../widgets/symptom_selector.dart';
 import '../widgets/triage_result_panel.dart';
 
 typedef DocxSaver = Future<String> Function(Uint8List bytes, String fileName);
+typedef ReportPrinter = Future<String> Function(
+    String htmlContent, String fileName);
 
 /// Main single-workspace clinical triage screen.
 class TriageScreen extends StatefulWidget {
   final VitalApiClient apiClient;
   final DocxSaver? onSaveDocx;
+  final ReportPrinter? onPrintReport;
   final bool isDarkMode;
   final VoidCallback? onToggleTheme;
 
@@ -20,7 +28,8 @@ class TriageScreen extends StatefulWidget {
     super.key,
     required this.apiClient,
     this.onSaveDocx,
-    this.isDarkMode = false,
+    this.onPrintReport,
+    this.isDarkMode = true,
     this.onToggleTheme,
   });
 
@@ -29,18 +38,32 @@ class TriageScreen extends StatefulWidget {
 }
 
 class _TriageScreenState extends State<TriageScreen> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final GlobalKey _resultsAnchorKey = GlobalKey();
+
   List<SymptomItem> _symptoms = const [];
   final Set<String> _selectedKeys = {};
-  final List<ConsultationEntry> _history = [];
+  final Set<String> _absentKeys = {};
+  ClinicalIntakeData _clinicalContext = const ClinicalIntakeData();
+  int _contextSyncRevision = 0;
+
+  final List<ConsultationEntry> _sessionHistory = [];
+  List<SavedConsultationRecord> _savedHistory = const [];
+  bool _loadingHistory = false;
+  bool _savingHistory = false;
+
   PredictResponse? _result;
   ParseSymptomsResponse? _lastParseFeedback;
   bool _loadingCatalog = true;
   bool _predicting = false;
   bool _parsing = false;
+  bool _transcribing = false;
   bool _exporting = false;
   String? _errorMessage;
   bool _connected = false;
   bool _llmConfiguredOnBackend = false;
+  String? _llmProvider;
+  bool _localSttAvailable = false;
   String _sessionLlmKey = '';
 
   @override
@@ -61,9 +84,12 @@ class _TriageScreenState extends State<TriageScreen> {
       setState(() {
         _connected = health.modelLoaded;
         _llmConfiguredOnBackend = health.llmTranslatorConfigured;
+        _llmProvider = health.llmProvider;
+        _localSttAvailable = health.localSttAvailable;
         _symptoms = catalog;
         _loadingCatalog = false;
       });
+      _loadPersistentHistory();
     } catch (err) {
       if (!mounted) return;
       setState(() {
@@ -75,12 +101,29 @@ class _TriageScreenState extends State<TriageScreen> {
     }
   }
 
+  Future<void> _loadPersistentHistory() async {
+    if (!_connected) return;
+    setState(() => _loadingHistory = true);
+    try {
+      final list = await widget.apiClient.fetchHistory();
+      if (!mounted) return;
+      setState(() {
+        _savedHistory = list;
+        _loadingHistory = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingHistory = false);
+    }
+  }
+
   void _toggleSymptom(String key) {
     setState(() {
       if (_selectedKeys.contains(key)) {
         _selectedKeys.remove(key);
       } else {
         _selectedKeys.add(key);
+        _absentKeys.remove(key);
       }
     });
   }
@@ -90,6 +133,7 @@ class _TriageScreenState extends State<TriageScreen> {
       _selectedKeys
         ..clear()
         ..addAll(keys);
+      _absentKeys.clear();
       _lastParseFeedback = null;
     });
     if (_connected) {
@@ -114,6 +158,7 @@ class _TriageScreenState extends State<TriageScreen> {
         _lastParseFeedback = parsed;
         for (final item in parsed.matchedSymptoms) {
           _selectedKeys.add(item.key);
+          _absentKeys.remove(item.key);
         }
       });
       if (parsed.matchedSymptoms.isEmpty) {
@@ -138,12 +183,44 @@ class _TriageScreenState extends State<TriageScreen> {
     }
   }
 
+  Future<TranscribeResponse?> _handleTranscribeAudio(
+    Uint8List audioBytes,
+    String filename,
+    String engine,
+  ) async {
+    if (!_connected) return null;
+    setState(() {
+      _transcribing = true;
+      _errorMessage = null;
+    });
+    try {
+      final result = await widget.apiClient.transcribeAudio(
+        audioBytes,
+        filename: filename,
+        engine: engine,
+        apiKey: _sessionLlmKey,
+      );
+      if (!mounted) return null;
+      setState(() => _transcribing = false);
+      return result;
+    } catch (err) {
+      if (!mounted) return null;
+      setState(() {
+        _transcribing = false;
+        _errorMessage = 'Voice transcription failed: $err';
+      });
+      return null;
+    }
+  }
+
   void _clearAllWithUndo() {
-    if (_selectedKeys.isEmpty && _result == null) return;
+    if (_selectedKeys.isEmpty && _result == null && _absentKeys.isEmpty) return;
     final previousKeys = Set<String>.from(_selectedKeys);
+    final previousAbsent = Set<String>.from(_absentKeys);
     final previousResult = _result;
     setState(() {
       _selectedKeys.clear();
+      _absentKeys.clear();
       _result = null;
       _lastParseFeedback = null;
     });
@@ -160,6 +237,9 @@ class _TriageScreenState extends State<TriageScreen> {
                 _selectedKeys
                   ..clear()
                   ..addAll(previousKeys);
+                _absentKeys
+                  ..clear()
+                  ..addAll(previousAbsent);
                 _result = previousResult;
               });
             },
@@ -170,8 +250,28 @@ class _TriageScreenState extends State<TriageScreen> {
 
   void _addFollowUpSymptom(String key) {
     if (_selectedKeys.contains(key)) return;
-    setState(() => _selectedKeys.add(key));
+    setState(() {
+      _selectedKeys.add(key);
+      _absentKeys.remove(key);
+    });
     _runPrediction();
+  }
+
+  void _markSymptomAbsent(String key) {
+    setState(() {
+      _selectedKeys.remove(key);
+      _absentKeys.add(key);
+    });
+    if (_selectedKeys.isNotEmpty) {
+      _runPrediction();
+    }
+  }
+
+  void _removeAbsentSymptom(String key) {
+    setState(() => _absentKeys.remove(key));
+    if (_selectedKeys.isNotEmpty) {
+      _runPrediction();
+    }
   }
 
   Future<void> _runPrediction() async {
@@ -182,26 +282,47 @@ class _TriageScreenState extends State<TriageScreen> {
     });
     try {
       final snapshotKeys = Set<String>.from(_selectedKeys);
-      final response = await widget.apiClient.predict(snapshotKeys.toList());
+      final snapshotAbsent = Set<String>.from(_absentKeys);
+      final snapshotCtx = _clinicalContext;
+      final response = await widget.apiClient.predict(
+        snapshotKeys.toList(),
+        absentSymptoms: snapshotAbsent.toList(),
+        context: snapshotCtx.hasAny ? snapshotCtx : null,
+      );
       if (!mounted) return;
       setState(() {
         _result = response;
         _predicting = false;
-        _history.removeWhere(
+        _sessionHistory.removeWhere(
           (e) =>
               e.symptoms.length == snapshotKeys.length &&
               e.symptoms.containsAll(snapshotKeys),
         );
-        _history.insert(
+        _sessionHistory.insert(
           0,
           ConsultationEntry(
             timestamp: DateTime.now(),
             symptoms: snapshotKeys,
+            absentSymptoms: snapshotAbsent,
+            context: snapshotCtx,
             response: response,
           ),
         );
-        if (_history.length > 6) {
-          _history.removeLast();
+        if (_sessionHistory.length > 6) {
+          _sessionHistory.removeLast();
+        }
+      });
+      // On narrow/mobile screens, smoothly bring the results & follow-ups into view.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final width = MediaQuery.of(context).size.width;
+        final anchorCtx = _resultsAnchorKey.currentContext;
+        if (width < 880 && anchorCtx != null) {
+          Scrollable.ensureVisible(
+            anchorCtx,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOutCubic,
+          );
         }
       });
     } catch (err) {
@@ -210,6 +331,94 @@ class _TriageScreenState extends State<TriageScreen> {
         _predicting = false;
         _errorMessage = err.toString();
       });
+    }
+  }
+
+  Future<void> _saveToPersistentHistory(PredictResponse data) async {
+    final top = data.predictions.isNotEmpty ? data.predictions.first : null;
+    final pName = _clinicalContext.demographics.name.trim().isNotEmpty
+        ? _clinicalContext.demographics.name.trim()
+        : 'Patient';
+    final record = SavedConsultationRecord(
+      patientName: pName,
+      primaryDisease: top?.displayName ?? 'Unknown',
+      primaryProbability: top?.probability ?? 0.0,
+      urgency: data.triage.urgency,
+      specialist: data.triage.specialist,
+      symptoms: data.normalizedSymptoms,
+      absentSymptoms: _absentKeys.toList(),
+      vitals: _clinicalContext.vitals,
+      demographics: _clinicalContext.demographics,
+      chronology: _clinicalContext.chronology,
+      allergies: _clinicalContext.allergies,
+      contraindications: _clinicalContext.contraindications,
+      news2Score: data.triage.news2?.score ?? 0,
+      news2Tier: data.triage.news2?.tier ?? 'LOW',
+    );
+
+    setState(() => _savingHistory = true);
+    try {
+      final saved = await widget.apiClient.saveHistory(record);
+      if (!mounted) return;
+      setState(() {
+        _savingHistory = false;
+        _savedHistory = [
+          saved,
+          ..._savedHistory.where((r) => r.id != saved.id),
+        ];
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Saved consultation (${saved.patientName}) to History'),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+    } catch (err) {
+      if (!mounted) return;
+      setState(() => _savingHistory = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Save failed: $err')));
+    }
+  }
+
+  void _restoreSavedConsultation(SavedConsultationRecord rec) {
+    // Explicitly replace ALL context fields so previous patient data never leaks!
+    setState(() {
+      _selectedKeys
+        ..clear()
+        ..addAll(rec.symptoms);
+      _absentKeys
+        ..clear()
+        ..addAll(rec.absentSymptoms);
+      _clinicalContext = ClinicalIntakeData(
+        vitals: rec.vitals,
+        demographics: rec.demographics,
+        chronology: rec.chronology,
+        allergies: List<String>.from(rec.allergies),
+        contraindications: List<String>.from(rec.contraindications),
+      );
+      _contextSyncRevision++;
+    });
+    if (_selectedKeys.isNotEmpty && _connected) {
+      _runPrediction();
+    }
+  }
+
+  Future<void> _deleteSavedConsultation(String id) async {
+    try {
+      await widget.apiClient.deleteHistory(id);
+      if (!mounted) return;
+      setState(() {
+        _savedHistory = _savedHistory.where((r) => r.id != id).toList();
+      });
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Delete failed: $err')));
     }
   }
 
@@ -222,11 +431,17 @@ class _TriageScreenState extends State<TriageScreen> {
     final lines = <String>[
       'VitalAI Clinical Triage Note',
       'Urgency: ${data.triage.urgency.toUpperCase()} | Specialist: ${data.triage.specialist}',
+      if (data.triage.news2 != null && data.triage.news2!.hasVitals)
+        'NEWS2: ${data.triage.news2!.score} (${data.triage.news2!.tier}) — ${data.triage.news2!.riskLevel}',
       'Symptoms: $symNames',
       if (top != null)
         'Primary Assessment: ${top.displayName} (${(top.probability * 100).toStringAsFixed(1)}%)',
       if (data.triage.redFlags.isNotEmpty)
         'Red Flags: ${data.triage.redFlags.join('; ')}',
+      if (data.triage.contraindications.isNotEmpty)
+        'Contraindications: ${data.triage.contraindications.join('; ')}',
+      if (data.triage.demographicAlerts.isNotEmpty)
+        'Risk Factors: ${data.triage.demographicAlerts.join('; ')}',
       'Reasoning: ${data.primaryReasoning}',
       if (data.predictions.length > 1)
         'Differentials: ${data.predictions.skip(1).map((c) => '${c.displayName} (${(c.probability * 100).toStringAsFixed(1)}%)').join(', ')}',
@@ -245,13 +460,113 @@ class _TriageScreenState extends State<TriageScreen> {
       );
   }
 
+  String _buildPrintableHtml(PredictResponse data) {
+    final esc = const HtmlEscape();
+    final displayByKey = {for (final s in _symptoms) s.key: s.displayName};
+    final symNames = data.normalizedSymptoms
+        .map((k) => displayByKey[k] ?? k)
+        .join(', ');
+    final demo = _clinicalContext.demographics;
+    final pName = demo.name.trim().isNotEmpty ? demo.name.trim() : 'Patient';
+    final news = data.triage.news2;
+    final now = DateTime.now().toIso8601String().substring(0, 16).replaceAll('T', ' ');
+
+    final predRows = data.predictions
+        .map(
+          (p) =>
+              '<tr><td>#${p.rank} ${esc.convert(p.displayName)}</td>'
+              '<td>${(p.probability * 100).toStringAsFixed(1)}%</td>'
+              '<td>${esc.convert(p.baseUrgency)}</td>'
+              '<td>${esc.convert(p.reasoningSummary)}</td></tr>',
+        )
+        .join();
+    final actionsLi = data.triage.immediateActions
+        .map((a) => '<li>${esc.convert(a)}</li>')
+        .join();
+    final alertsLi = [
+      ...data.triage.redFlags.map((e) => '<strong>RED FLAG:</strong> ${esc.convert(e)}'),
+      ...data.triage.contraindications.map((e) => '<strong>CONTRAINDICATION:</strong> ${esc.convert(e)}'),
+      ...data.triage.demographicAlerts.map((e) => '<strong>PATIENT RISK:</strong> ${esc.convert(e)}'),
+    ].map((x) => '<li>$x</li>').join();
+    final traceLi = data.inferenceTrace
+        .map((t) => '<li><code>${esc.convert(t.ruleName)}</code>: ${esc.convert(t.explanation)}</li>')
+        .join();
+
+    return '''<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>VitalAI Clinical Triage Report</title>
+<style>
+  body { font-family: -apple-system, Segoe UI, sans-serif; color: #0F172A; margin: 28px; line-height: 1.45; }
+  h1 { color: #0F766E; margin: 0 0 4px; font-size: 20px; }
+  .meta { font-size: 12px; color: #475569; margin-bottom: 16px; border-bottom: 2px solid #0F766E; padding-bottom: 10px; }
+  .banner { padding: 12px 14px; border: 1.5px solid #0F766E; border-radius: 8px; background: #F8FAFC; margin-bottom: 14px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.4px; color: #0F766E; margin: 14px 0 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { border: 1px solid #CBD5E1; padding: 6px 8px; text-align: left; }
+  th { background: #F1F5F9; }
+  ul { margin: 4px 0 10px 18px; font-size: 12.5px; }
+  .sig { margin-top: 28px; border-top: 1px solid #94A3B8; padding-top: 10px; display: flex; justify-content: space-between; font-size: 12px; }
+  .disc { margin-top: 14px; font-size: 11px; color: #64748B; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>VitalAI — Clinical Decision Support &amp; Triage Report</h1>
+  <div class="meta">
+    Patient: <strong>${esc.convert(pName)}</strong>
+    &nbsp;|&nbsp; Age/Sex: ${demo.age ?? '--'} / ${esc.convert(demo.sex)}
+    &nbsp;|&nbsp; Generated: $now
+    ${news != null && news.hasVitals ? '&nbsp;|&nbsp; <strong>NEWS2: ${news.score} (${esc.convert(news.tier)})</strong>' : ''}
+  </div>
+  <div class="banner">
+    <div><strong>TRIAGE URGENCY:</strong> ${esc.convert(data.triage.urgency.toUpperCase())} &nbsp;—&nbsp; <strong>Specialist:</strong> ${esc.convert(data.triage.specialist)}</div>
+    <div style="margin-top:4px;"><strong>Symptoms:</strong> ${esc.convert(symNames)}</div>
+    <div style="margin-top:4px;"><strong>Rationale:</strong> ${esc.convert(data.primaryReasoning)}</div>
+  </div>
+  ${alertsLi.isNotEmpty ? '<h2>Clinical Alerts &amp; Contraindications</h2><ul>$alertsLi</ul>' : ''}
+  <h2>Immediate Action Protocol</h2>
+  <ul>$actionsLi</ul>
+  <h2>Ranked Differential Diagnosis</h2>
+  <table><thead><tr><th>Condition</th><th>Probability</th><th>Base Urgency</th><th>Reasoning</th></tr></thead><tbody>$predRows</tbody></table>
+  <h2>First-Order Logic Inference Trace (${data.inferenceTrace.length} Rules)</h2>
+  <ul>$traceLi</ul>
+  <div class="sig">
+    <div>Attending Physician: ____________________________</div>
+    <div>License / Reg: ____________________</div>
+    <div>Date: ______________</div>
+  </div>
+  <div class="disc">${esc.convert(data.disclaimer)}</div>
+</body>
+</html>''';
+  }
+
+  Future<void> _printReport(PredictResponse data) async {
+    try {
+      final html = _buildPrintableHtml(data);
+      final printer = widget.onPrintReport ?? printClinicalReportHtml;
+      final msg = await printer(html, 'vitalai_clinical_report.html');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(msg)));
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Print report failed: $err')));
+    }
+  }
+
   Future<void> _exportWordNote(PredictResponse data) async {
+    final prefilled = _clinicalContext.demographics.name.trim();
     final patientName = await showDialog<String>(
       context: context,
-      builder: (ctx) => const _TextPromptDialog(
+      builder: (ctx) => _TextPromptDialog(
         title: 'Download Consultation Sheet (.docx)',
         labelText: 'Patient Name / ID (optional)',
         hintText: 'Leave blank for handwritten fill-in',
+        initialValue: prefilled,
         confirmLabel: 'Download .docx',
         confirmIcon: Icons.download_outlined,
       ),
@@ -263,6 +578,8 @@ class _TriageScreenState extends State<TriageScreen> {
       final bytes = await widget.apiClient.exportDocx(
         data.normalizedSymptoms,
         patientName: patientName,
+        absentSymptoms: _absentKeys.toList(),
+        context: _clinicalContext.hasAny ? _clinicalContext : null,
       );
       final saver = widget.onSaveDocx ?? saveDocumentBytes;
       final savedMsg = await saver(bytes, 'vitalai_consultation_note.docx');
@@ -381,41 +698,55 @@ class _TriageScreenState extends State<TriageScreen> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isDark = widget.isDarkMode || theme.brightness == Brightness.dark;
+    final displayByKey = {for (final s in _symptoms) s.key: s.displayName};
 
     return Scaffold(
+      key: _scaffoldKey,
+      endDrawer: HistoryDrawer(
+        records: _savedHistory,
+        isLoading: _loadingHistory,
+        onRefresh: _loadPersistentHistory,
+        onRestore: _restoreSavedConsultation,
+        onDelete: _deleteSavedConsultation,
+      ),
       appBar: AppBar(
         title: Row(
           children: [
-            Icon(Icons.local_hospital_outlined, color: colors.primary),
-            const SizedBox(width: 8),
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [colors.primary, colors.secondary],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: const Icon(
+                Icons.local_hospital_rounded,
+                color: Colors.white,
+                size: 19,
+              ),
+            ),
+            const SizedBox(width: 10),
             const Flexible(
               child: Text(
                 'VitalAI Clinical Triage',
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.w700),
+                style: TextStyle(fontWeight: FontWeight.w800),
               ),
             ),
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.circle,
-                  size: 10,
-                  color: _connected
-                      ? const Color(0xFF16A34A)
-                      : const Color(0xFFDC2626),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  _connected ? 'API Ready' : 'Offline',
-                  style: const TextStyle(fontSize: 13),
-                ),
-              ],
-            ),
+          TextButton.icon(
+            onPressed: () {
+              _loadPersistentHistory();
+              _scaffoldKey.currentState?.openEndDrawer();
+            },
+            icon: const Icon(Icons.history_rounded, size: 18),
+            label: Text('History (${_savedHistory.length})'),
           ),
           IconButton(
             tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
@@ -442,7 +773,7 @@ class _TriageScreenState extends State<TriageScreen> {
               padding: const EdgeInsets.all(16),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1180),
+                  constraints: const BoxConstraints(maxWidth: 1240),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -450,7 +781,7 @@ class _TriageScreenState extends State<TriageScreen> {
                         MaterialBanner(
                           content: Text(_errorMessage!),
                           backgroundColor: isDark
-                              ? const Color(0xFF2B1418)
+                              ? const Color(0xFF281216)
                               : const Color(0xFFFEF2F2),
                           actions: [
                             TextButton(
@@ -461,7 +792,14 @@ class _TriageScreenState extends State<TriageScreen> {
                         ),
                         const SizedBox(height: 12),
                       ],
-                      if (_history.isNotEmpty) ...[
+                      ClinicalContextPanel(
+                        value: _clinicalContext,
+                        syncRevision: _contextSyncRevision,
+                        onChanged: (next) =>
+                            setState(() => _clinicalContext = next),
+                      ),
+                      const SizedBox(height: 12),
+                      if (_sessionHistory.isNotEmpty) ...[
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: Row(
@@ -475,7 +813,7 @@ class _TriageScreenState extends State<TriageScreen> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              ..._history.map((entry) {
+                              ..._sessionHistory.map((entry) {
                                 final top = entry.response.predictions.first;
                                 final pct =
                                     (top.probability * 100).toStringAsFixed(0);
@@ -492,6 +830,11 @@ class _TriageScreenState extends State<TriageScreen> {
                                         _selectedKeys
                                           ..clear()
                                           ..addAll(entry.symptoms);
+                                        _absentKeys
+                                          ..clear()
+                                          ..addAll(entry.absentSymptoms);
+                                        _clinicalContext = entry.context;
+                                        _contextSyncRevision++;
                                         _result = entry.response;
                                       });
                                     },
@@ -505,28 +848,42 @@ class _TriageScreenState extends State<TriageScreen> {
                       ],
                       LayoutBuilder(
                         builder: (context, constraints) {
-                          final wide = constraints.maxWidth >= 860;
+                          final wide = constraints.maxWidth >= 880;
                           final selector = SymptomSelector(
                             allSymptoms: _symptoms,
                             selectedKeys: _selectedKeys,
                             isLoading: _predicting,
                             isParsing: _parsing,
+                            isTranscribing: _transcribing,
                             canSubmit: _selectedKeys.isNotEmpty && _connected,
                             llmReady: _llmConfiguredOnBackend ||
                                 _sessionLlmKey.isNotEmpty,
+                            llmProvider: _llmProvider,
+                            localSttAvailable: _localSttAvailable,
                             lastParseFeedback: _lastParseFeedback,
                             onToggleSymptom: _toggleSymptom,
                             onApplyPreset: _applyPreset,
                             onBulkExtract: _handleBulkExtract,
+                            onTranscribeAudio: _handleTranscribeAudio,
                             onClearAll: _clearAllWithUndo,
                             onSubmit: _runPrediction,
                           );
-                          final results = TriageResultPanel(
-                            result: _result,
-                            isExporting: _exporting,
-                            onAddFollowUpSymptom: _addFollowUpSymptom,
-                            onCopySummary: _copySummary,
-                            onExportWord: _exportWordNote,
+                          final results = KeyedSubtree(
+                            key: _resultsAnchorKey,
+                            child: TriageResultPanel(
+                              result: _result,
+                              absentSymptoms: _absentKeys,
+                              symptomDisplayByKey: displayByKey,
+                              isExporting: _exporting,
+                              isSavingHistory: _savingHistory,
+                              onAddFollowUpSymptom: _addFollowUpSymptom,
+                              onMarkSymptomAbsent: _markSymptomAbsent,
+                              onRemoveAbsentSymptom: _removeAbsentSymptom,
+                              onCopySummary: _copySummary,
+                              onExportWord: _exportWordNote,
+                              onSaveHistory: _saveToPersistentHistory,
+                              onPrintReport: _printReport,
+                            ),
                           );
 
                           if (wide) {
@@ -562,6 +919,7 @@ class _TextPromptDialog extends StatefulWidget {
   final String title;
   final String? labelText;
   final String? hintText;
+  final String initialValue;
   final String confirmLabel;
   final IconData? confirmIcon;
 
@@ -569,6 +927,7 @@ class _TextPromptDialog extends StatefulWidget {
     required this.title,
     this.labelText,
     this.hintText,
+    this.initialValue = '',
     required this.confirmLabel,
     this.confirmIcon,
   });
@@ -578,7 +937,13 @@ class _TextPromptDialog extends StatefulWidget {
 }
 
 class _TextPromptDialogState extends State<_TextPromptDialog> {
-  final TextEditingController _controller = TextEditingController();
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
 
   @override
   void dispose() {

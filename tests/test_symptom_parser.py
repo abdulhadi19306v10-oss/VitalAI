@@ -97,3 +97,48 @@ def test_llm_error_falls_back_cleanly_to_local_parser() -> None:
 
     assert res.mode == "local_fallback"
     assert res.matched_keys == ["chest_pain", "diarrhoea"]
+
+
+def test_gemini_model_cascade_recovers_from_404_and_503() -> None:
+    calls: list[str] = []
+
+    def cascade_handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if len(calls) == 1:
+            return httpx.Response(404, json={"error": "model retired"})
+        if len(calls) == 2:
+            return httpx.Response(503, json={"error": "high demand"})
+        payload = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "text": json.dumps(
+                                    {
+                                        "matched_symptoms": ["chest_pain", "breathlessness", "sweating"],
+                                        "negated_terms": ["fever"],
+                                        "unmapped_terms": [],
+                                    }
+                                )
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+        return httpx.Response(200, json=payload)
+
+    with httpx.Client(transport=httpx.MockTransport(cascade_handler)) as client:
+        res = parse_symptoms_smart(
+            "I have chest pain, can't catch my breath, drenched in sweat, no fever.",
+            FEATURES,
+            provider="auto",
+            api_key="AQ.AbTestGeminiPrefixKey",
+            http_client=client,
+        )
+
+    assert len(calls) == 3
+    assert res.mode == "ai_gemini"
+    assert res.matched_keys == ["chest_pain", "breathlessness", "sweating"]
+    assert "fever" in res.negated_terms

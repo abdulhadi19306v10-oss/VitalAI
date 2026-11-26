@@ -4,6 +4,7 @@ setlocal EnableExtensions
 set "ROOT_DIR=%~dp0"
 if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
 cd /d "%ROOT_DIR%"
+title VitalAI Clinical Triage System
 
 echo ============================================================
 echo   VitalAI: Intelligent Disease Prediction ^& Triage System
@@ -31,16 +32,18 @@ set "MODE=%~1"
 if "%MODE%"=="" (
     echo Choose how to launch VitalAI:
     echo   [1] Backend API + Flutter Chrome Web ^(Recommended / Fastest^)
-    echo   [2] Backend API + Flutter Windows Desktop
-    echo   [3] Backend API + Flutter Default Device ^(Android/Emulator^)
-    echo   [4] Backend API Only ^(http://127.0.0.1:8000/docs^)
+    echo   [2] Backend API + Flutter Edge Web
+    echo   [3] Backend API + Flutter Windows Desktop
+    echo   [4] Backend API + Flutter Default Device ^(Android/Emulator^)
+    echo   [5] Backend API Only ^(http://127.0.0.1:8000/docs^)
     echo.
-    set /p "CHOICE=Enter choice [1-4] (default 1): "
+    set /p "CHOICE=Enter choice [1-5] (default 1): "
     if "%CHOICE%"=="" set "CHOICE=1"
     if "%CHOICE%"=="1" set "MODE=chrome"
-    if "%CHOICE%"=="2" set "MODE=windows"
-    if "%CHOICE%"=="3" set "MODE=default"
-    if "%CHOICE%"=="4" set "MODE=api"
+    if "%CHOICE%"=="2" set "MODE=edge"
+    if "%CHOICE%"=="3" set "MODE=windows"
+    if "%CHOICE%"=="4" set "MODE=default"
+    if "%CHOICE%"=="5" set "MODE=api"
 )
 
 if "%MODE%"=="" set "MODE=chrome"
@@ -81,6 +84,8 @@ cd /d "%ROOT_DIR%\frontend"
 
 if /I "%MODE%"=="chrome" (
     call flutter run -d chrome
+) else if /I "%MODE%"=="edge" (
+    call flutter run -d edge
 ) else if /I "%MODE%"=="windows" (
     call flutter run -d windows
 ) else (

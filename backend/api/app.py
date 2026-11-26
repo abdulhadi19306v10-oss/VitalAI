@@ -3,23 +3,28 @@
 from __future__ import annotations
 
 import json
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 from backend.api.docx_export import build_consultation_docx
 from backend.api.schemas import (
     AlternativeCause,
+    ConsultationRecordIn,
+    ConsultationRecordOut,
     DiseaseCandidate,
     ExportDocxRequest,
     FollowUpSymptom,
     HealthResponse,
     InferenceStepOut,
+    News2Summary,
     ParseSymptomsRequest,
     ParseSymptomsResponse,
     PredictRequest,
@@ -28,17 +33,21 @@ from backend.api.schemas import (
     SymptomContribution,
     SymptomItem,
     SymptomsResponse,
+    TranscribeResponse,
     TriageOutcome,
     UncertaintySummary,
 )
-from backend.logic.expert_system import TriageExpertSystem
+from backend.logic.expert_system import ClinicalContext, TriageExpertSystem
 from backend.logic.knowledge_base import DISEASE_KB, URGENCY_RANK, get_disease_profile
 from backend.ml.data_loader import format_symptom_display, normalize_symptom_key
 from backend.ml.naive_bayes import _BaseNaiveBayes
 from backend.ml.symptom_aliases import get_aliases_for_symptom, get_symptom_category
 from backend.ml.symptom_parser import parse_symptoms_smart, resolve_llm_config
+from backend.ml.voice_transcriber import is_local_stt_available, transcribe_audio_bytes
 
 DEFAULT_ARTIFACT_DIR = Path("backend/artifacts")
+DEFAULT_HISTORY_FILE = Path("data/consultation_history.json")
+MAX_HISTORY_RECORDS = 50
 MEDICAL_DISCLAIMER = (
     "VitalAI is an academic AI decision-support prototype combining Naive Bayes "
     "classification and rule-based triage logic. It is not medical advice and does "
@@ -49,8 +58,9 @@ MEDICAL_DISCLAIMER = (
 class _RuntimeContainer:
     """Lazy-initialized runtime container holding loaded ML weights and rule engine."""
 
-    def __init__(self, artifact_dir: Path) -> None:
+    def __init__(self, artifact_dir: Path, history_file: Path) -> None:
         self.artifact_dir = artifact_dir
+        self.history_file = history_file
         self.model: _BaseNaiveBayes | None = None
         self.expert = TriageExpertSystem()
         self.feature_index: dict[str, int] = {}
@@ -83,19 +93,71 @@ class _RuntimeContainer:
             )
         return self.model
 
+    def load_history(self) -> list[dict[str, Any]]:
+        if not self.history_file.exists():
+            return []
+        try:
+            raw = json.loads(self.history_file.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, list) else []
+        except Exception:
+            return []
 
-def create_app(artifact_dir: Path | None = None) -> FastAPI:
+    def save_history(self, records: list[dict[str, Any]]) -> None:
+        self.history_file.parent.mkdir(parents=True, exist_ok=True)
+        self.history_file.write_text(
+            json.dumps(records[:MAX_HISTORY_RECORDS], indent=2),
+            encoding="utf-8",
+        )
+
+
+def _build_clinical_context(payload: PredictRequest) -> ClinicalContext | None:
+    vitals_dict = payload.vitals.model_dump() if payload.vitals is not None else None
+    demo_dict = (
+        payload.demographics.model_dump() if payload.demographics is not None else None
+    )
+    chrono_dict = (
+        payload.chronology.model_dump() if payload.chronology is not None else None
+    )
+    allergies = tuple(payload.allergies)
+    contraindications = tuple(payload.contraindications)
+
+    has_any = any(
+        [
+            vitals_dict is not None,
+            demo_dict is not None,
+            chrono_dict is not None,
+            bool(allergies),
+            bool(contraindications),
+        ]
+    )
+    if not has_any:
+        return None
+    return ClinicalContext(
+        vitals=vitals_dict,
+        demographics=demo_dict,
+        chronology=chrono_dict,
+        allergies=allergies,
+        contraindications=contraindications,
+    )
+
+
+def create_app(
+    artifact_dir: Path | None = None,
+    history_file: Path | None = None,
+) -> FastAPI:
     """Application factory creating the configured VitalAI FastAPI service."""
     load_dotenv(override=False)
     resolved_dir = artifact_dir or DEFAULT_ARTIFACT_DIR
-    runtime = _RuntimeContainer(resolved_dir)
+    resolved_history = history_file or DEFAULT_HISTORY_FILE
+    runtime = _RuntimeContainer(resolved_dir, resolved_history)
 
     service = FastAPI(
         title="VitalAI: Intelligent Disease Prediction & Triage API",
-        version="1.0.0",
+        version="2.0.0",
         description=(
             "Dual-AI medical decision support combining a self-written Multinomial "
-            "Naive Bayes classifier with a Forward-Chaining First-Order Logic Expert System."
+            "Naive Bayes classifier with an 18-rule Forward-Chaining First-Order Logic "
+            "Expert System, NEWS2 physiological triage, and persistent consultation history."
         ),
     )
 
@@ -111,7 +173,7 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
     @service.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         model = runtime.model
-        provider, _, _, _ = resolve_llm_config()
+        provider, _, _, llm_model = resolve_llm_config()
         return HealthResponse(
             status="ok",
             model_loaded=model is not None,
@@ -122,6 +184,8 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
             kb_diseases=len(DISEASE_KB),
             llm_translator_configured=provider is not None,
             llm_provider=provider,
+            llm_model=llm_model,
+            local_stt_available=is_local_stt_available(),
         )
 
     def _make_symptom_item(key: str) -> SymptomItem:
@@ -135,9 +199,13 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
     @service.get("/symptoms", response_model=SymptomsResponse)
     def list_symptoms(
         q: str | None = Query(default=None, description="Optional symptom search filter."),
+        category: str | None = Query(default=None, description="Optional body-system category filter."),
     ) -> SymptomsResponse:
         model = runtime.require_model()
         items = [_make_symptom_item(key) for key in model.feature_names_]
+        if category and category.strip().lower() != "all":
+            cat_low = category.strip().lower()
+            items = [item for item in items if item.category.lower() == cat_low]
         if q:
             needle = normalize_symptom_key(q)
             q_low = q.strip().lower()
@@ -167,6 +235,38 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
             note=parsed.note,
         )
 
+    @service.post("/transcribe", response_model=TranscribeResponse)
+    async def transcribe_endpoint(
+        file: UploadFile = File(...),
+        engine: str = Form(default="auto"),
+        api_key: str | None = Form(default=None),
+    ) -> TranscribeResponse:
+        audio_bytes = await file.read()
+        if not audio_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
+        if len(audio_bytes) > 15 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413, detail="Audio recording exceeds 15 MB limit."
+            )
+        try:
+            result = transcribe_audio_bytes(
+                audio_bytes,
+                filename=file.filename or "recording.webm",
+                mime_type=file.content_type or "audio/webm",
+                engine=engine,
+                api_key=api_key,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return TranscribeResponse(
+            transcript=result.transcript,
+            mode=result.mode,
+            language=result.language,
+            note=result.note,
+        )
+
     def _run_triage_pipeline(payload: PredictRequest) -> PredictResponse:
         model = runtime.require_model()
         unknown = [s for s in payload.symptoms if s not in runtime.feature_index]
@@ -184,7 +284,8 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
             x[runtime.feature_index[sym]] = 1
 
         analysis = model.predict_detailed(x, top_k=payload.top_k)
-        triage = runtime.expert.evaluate(payload.symptoms, analysis)
+        context = _build_clinical_context(payload)
+        triage = runtime.expert.evaluate(payload.symptoms, analysis, context=context)
 
         def _display_list(keys: list[str]) -> list[str]:
             return [
@@ -233,8 +334,11 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
             )
 
         top_cand = candidates[0]
+        runner_up_disp = (
+            candidates[1].display_name if len(candidates) > 1 else "alternative conditions"
+        )
         if triage.red_flags:
-            rule_clause = f" Safety escalation triggered by: {', '.join(triage.red_flags)}."
+            rule_clause = f" Safety escalation triggered by: {', '.join(triage.red_flags[:3])}."
         elif triage.differential_alert:
             rule_clause = " Differential alert active — consider checking follow-up symptoms."
         else:
@@ -299,17 +403,32 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
             for item in analysis.symptom_contributions
         ]
 
-        followups = [
-            FollowUpSymptom(
-                symptom=item["symptom"],
-                display_name=runtime.display_names.get(
-                    item["symptom"], format_symptom_display(item["symptom"])
-                ),
-                separation_score=float(item["separation_score"]),
-                favors=item["favors"],
+        absent_set = set(payload.absent_symptoms)
+        followups: list[FollowUpSymptom] = []
+        for item in analysis.discriminating_followups:
+            sym_key = item["symptom"]
+            if sym_key in absent_set:
+                continue
+            disp = runtime.display_names.get(sym_key, format_symptom_display(sym_key))
+            favors_raw = str(item["favors"])
+            favors_disp = get_disease_profile(favors_raw).display_name
+            if len(candidates) > 1:
+                diff_ctx = (
+                    f"Differentiates {top_cand.display_name} vs. {runner_up_disp} "
+                    f"(presence favors {favors_disp})"
+                )
+            else:
+                diff_ctx = f"Presence favors {favors_disp}"
+            followups.append(
+                FollowUpSymptom(
+                    symptom=sym_key,
+                    display_name=disp,
+                    separation_score=float(item["separation_score"]),
+                    favors=favors_raw,
+                    clinical_question=f"Does the patient have {disp.lower()}?",
+                    differential_context=diff_ctx,
+                )
             )
-            for item in analysis.discriminating_followups
-        ]
 
         trace_out = [
             InferenceStepOut(
@@ -328,6 +447,18 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
             or analysis.confidence_margin < 0.20
             or len(payload.symptoms) <= 1
         )
+
+        news2_summary: News2Summary | None = None
+        if triage.news2 is not None:
+            news2_summary = News2Summary(
+                score=triage.news2.score,
+                risk_level=triage.news2.risk_level,
+                tier=triage.news2.tier,
+                alerts=triage.news2.alerts,
+                has_vitals=triage.news2.has_vitals,
+                has_red_score=triage.news2.has_red_score,
+                parameter_scores=triage.news2.parameter_scores,
+            )
 
         return PredictResponse(
             normalized_symptoms=payload.symptoms,
@@ -351,6 +482,9 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
                 precautions=triage.precautions,
                 warnings=triage.warnings,
                 differential_alert=triage.differential_alert,
+                news2=news2_summary,
+                demographic_alerts=triage.demographic_alerts,
+                contraindications=triage.contraindications,
             ),
             inference_trace=trace_out,
             disclaimer=MEDICAL_DISCLAIMER,
@@ -371,6 +505,12 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
             result=result,
             symptom_display_names=symptom_displays,
             patient_name=payload.patient_name,
+            vitals=payload.vitals.model_dump() if payload.vitals is not None else None,
+            demographics=(
+                payload.demographics.model_dump()
+                if payload.demographics is not None
+                else None
+            ),
         )
         return Response(
             content=docx_bytes,
@@ -379,6 +519,36 @@ def create_app(artifact_dir: Path | None = None) -> FastAPI:
                 "Content-Disposition": 'attachment; filename="vitalai_consultation_note.docx"'
             },
         )
+
+    @service.get("/history", response_model=list[ConsultationRecordOut])
+    def list_history() -> list[dict[str, Any]]:
+        return runtime.load_history()
+
+    @service.post("/history", response_model=ConsultationRecordOut)
+    def save_history_record(payload: ConsultationRecordIn) -> dict[str, Any]:
+        record = payload.model_dump()
+        if not record.get("id"):
+            record["id"] = f"REC-{int(time.time() * 1000)}"
+        if not record.get("timestamp"):
+            record["timestamp"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        records = runtime.load_history()
+        records = [r for r in records if r.get("id") != record["id"]]
+        records.insert(0, record)
+        runtime.save_history(records)
+        return record
+
+    @service.delete("/history/{record_id}")
+    def delete_history_record(record_id: str) -> dict[str, str]:
+        records = runtime.load_history()
+        filtered = [r for r in records if r.get("id") != record_id]
+        runtime.save_history(filtered)
+        return {"status": "deleted", "id": record_id}
+
+    @service.delete("/history")
+    def clear_history() -> dict[str, str]:
+        runtime.save_history([])
+        return {"status": "cleared"}
 
     @service.get("/metrics")
     def get_metrics(compact: bool = Query(default=True)) -> dict[str, Any]:

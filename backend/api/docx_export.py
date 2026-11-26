@@ -5,9 +5,13 @@ from __future__ import annotations
 import io
 import zipfile
 from datetime import datetime
+from typing import TYPE_CHECKING, Any
 from xml.sax.saxutils import escape
 
-from backend.api.schemas import PredictResponse
+if TYPE_CHECKING:
+    from backend.api.schemas import PredictResponse
+else:
+    PredictResponse = Any
 
 _CONTENT_TYPES_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -107,19 +111,56 @@ def _writing_box(title: str, min_height_twips: int) -> str:
     )
 
 
+def _format_vitals_segment(vitals: dict[str, Any] | None, news2: Any | None) -> str:
+    if not vitals:
+        return "BP / HR / Temp / SpO2 / RR: ____________________"
+    parts: list[str] = []
+    bp_sys = vitals.get("bp_sys")
+    bp_dia = vitals.get("bp_dia")
+    if bp_sys not in (None, "") or bp_dia not in (None, ""):
+        parts.append(f"BP {bp_sys or '--'}/{bp_dia or '--'} mmHg")
+    if vitals.get("hr") not in (None, ""):
+        parts.append(f"HR {vitals['hr']} bpm")
+    if vitals.get("temp") not in (None, ""):
+        parts.append(f"Temp {vitals['temp']}°C")
+    if vitals.get("spo2") not in (None, ""):
+        parts.append(f"SpO2 {vitals['spo2']}%")
+    if vitals.get("rr") not in (None, ""):
+        parts.append(f"RR {vitals['rr']}/min")
+    if not parts:
+        return "BP / HR / Temp / SpO2 / RR: ____________________"
+    news_txt = ""
+    if news2 is not None and getattr(news2, "has_vitals", False):
+        news_txt = f"  [NEWS2: {news2.score} {news2.tier}]"
+    return "Vitals: " + " | ".join(parts) + news_txt
+
+
 def build_consultation_docx(
     result: PredictResponse,
     symptom_display_names: list[str],
     patient_name: str = "",
+    *,
+    vitals: dict[str, Any] | None = None,
+    demographics: dict[str, Any] | None = None,
 ) -> bytes:
-    """Build a 1-page A4 Word document with compact triage header and ~70% open doctor writing area."""
+    """Build a 1-page A4 Word document with compact triage header and open doctor writing areas."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    resolved_name = patient_name.strip() or str((demographics or {}).get("name") or "").strip()
     patient_line = (
-        f"Patient: {patient_name.strip()}"
-        if patient_name.strip()
+        f"Patient: {resolved_name}"
+        if resolved_name
         else "Patient Name / ID: ____________________________"
     )
-    meta_line = f"{patient_line}     Age / Sex: __________     BP / HR / Temp / SpO2: ____________________"
+    age_val = (demographics or {}).get("age")
+    sex_val = str((demographics or {}).get("sex") or "").strip()
+    if age_val not in (None, "") or sex_val:
+        age_sex_line = f"Age / Sex: {age_val if age_val not in (None, '') else '--'} / {sex_val.capitalize() if sex_val else '--'}"
+    else:
+        age_sex_line = "Age / Sex: __________"
+
+    news2_obj = getattr(result.triage, "news2", None)
+    vitals_line = _format_vitals_segment(vitals, news2_obj)
+    meta_line = f"{patient_line}     {age_sex_line}     {vitals_line}"
 
     top = result.predictions[0] if result.predictions else None
     top_text = (
@@ -139,7 +180,7 @@ def build_consultation_docx(
         if urgency == "CRITICAL"
         else "B45309"
         if urgency == "HIGH"
-        else "1D4ED8"
+        else "0369A1"
         if urgency == "MODERATE"
         else "15803D"
     )
@@ -148,6 +189,23 @@ def build_consultation_docx(
         if result.triage.red_flags
         else ""
     )
+
+    contraindications = list(getattr(result.triage, "contraindications", []) or [])
+    demo_alerts = list(getattr(result.triage, "demographic_alerts", []) or [])
+
+    extra_rows = ""
+    if contraindications:
+        extra_rows += _label_value_p(
+            "Safety / Contraindications:",
+            " | ".join(contraindications[:3]),
+            color="B91C1C",
+        )
+    if demo_alerts:
+        extra_rows += _label_value_p(
+            "Patient Risk Factors:",
+            " | ".join(demo_alerts[:2]),
+            color="B45309",
+        )
 
     summary_box = (
         "<w:tbl>"
@@ -175,8 +233,12 @@ def build_consultation_docx(
         + _label_value_p("Presenting Symptoms:", ", ".join(symptom_display_names))
         + _label_value_p("VitalAI Assessment:", diff_line)
         + _label_value_p("Clinical Rationale:", result.primary_reasoning)
+        + extra_rows
         + "</w:tc></w:tr></w:tbl>"
     )
+
+    rx_height = 4600 if (contraindications or demo_alerts) else 5250
+    inv_height = 1950 if (contraindications or demo_alerts) else 2150
 
     body_xml = (
         _p(
@@ -189,11 +251,11 @@ def build_consultation_docx(
         + _p(meta_line, size_half_pt=18, color="334155", space_after=90)
         + summary_box
         + _p("", size_half_pt=10, space_after=90)
-        + _writing_box("Investigations / Lab Tests Ordered:", min_height_twips=2150)
+        + _writing_box("Investigations / Lab Tests Ordered:", min_height_twips=inv_height)
         + _p("", size_half_pt=10, space_after=90)
-        + _writing_box("Rx  —  Medications, Dosage & Duration:", min_height_twips=5250)
+        + _writing_box("Rx  —  Medications, Dosage & Duration:", min_height_twips=rx_height)
         + _p("", size_half_pt=10, space_after=90)
-        + _writing_box("Doctor's Clinical Notes & Follow-Up Plan:", min_height_twips=2000)
+        + _writing_box("Doctor's Clinical Notes & Follow-Up Plan:", min_height_twips=1900)
         + _p(
             "Attending Physician Signature & Stamp: ________________________________________     Follow-Up Date: ____________",
             bold=True,

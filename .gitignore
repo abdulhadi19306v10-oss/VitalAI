@@ -18,6 +18,9 @@ htmlcov/
 .env.*
 !.env.example
 
+# Runtime consultation history
+data/consultation_history.json
+
 # Flutter / Dart / Mobile / Desktop build artifacts
 .dart_tool/
 **/.dart_tool/

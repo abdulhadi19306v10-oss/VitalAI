@@ -8,7 +8,14 @@ import 'package:http/testing.dart';
 import 'package:vital_ai/main.dart';
 import 'package:vital_ai/services/vital_api_client.dart';
 
-MockClient _buildMockHttp({bool failConnection = false}) {
+MockClient _buildMockHttp({
+  bool failConnection = false,
+  List<Map<String, dynamic>>? historyStore,
+  void Function(Map<String, dynamic> body)? onPredictPayload,
+  void Function(Map<String, dynamic> body)? onExportPayload,
+}) {
+  final savedRecords = historyStore ?? <Map<String, dynamic>>[];
+
   return MockClient((request) async {
     if (failConnection) {
       return http.Response('Service unavailable', 503);
@@ -24,6 +31,28 @@ MockClient _buildMockHttp({bool failConnection = false}) {
           'n_classes': 41,
           'llm_translator_configured': false,
         }),
+        200,
+        headers: jsonHeaders,
+      );
+    }
+    if (request.url.path == '/history' && request.method == 'GET') {
+      return http.Response(jsonEncode(savedRecords), 200, headers: jsonHeaders);
+    }
+    if (request.url.path == '/history' && request.method == 'POST') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final created = {
+        ...body,
+        'id': 'REC-${savedRecords.length + 1}',
+        'timestamp': '2026-11-26 18:30',
+      };
+      savedRecords.insert(0, created);
+      return http.Response(jsonEncode(created), 200, headers: jsonHeaders);
+    }
+    if (request.url.path.startsWith('/history/') && request.method == 'DELETE') {
+      final id = request.url.path.split('/').last;
+      savedRecords.removeWhere((r) => r['id'] == id);
+      return http.Response(
+        jsonEncode({'status': 'deleted', 'id': id}),
         200,
         headers: jsonHeaders,
       );
@@ -90,6 +119,9 @@ MockClient _buildMockHttp({bool failConnection = false}) {
       );
     }
     if (request.url.path == '/export-docx') {
+      if (onExportPayload != null) {
+        onExportPayload(jsonDecode(request.body) as Map<String, dynamic>);
+      }
       return http.Response.bytes(
         [80, 75, 3, 4, 1, 2, 3],
         200,
@@ -127,9 +159,27 @@ MockClient _buildMockHttp({bool failConnection = false}) {
       );
     }
     if (request.url.path == '/predict') {
+      final reqBody = jsonDecode(request.body) as Map<String, dynamic>;
+      onPredictPayload?.call(reqBody);
+      final absent = List<String>.from(reqBody['absent_symptoms'] as List? ?? const []);
+      final hasVitals = reqBody['vitals'] != null;
+      final allergies = List<String>.from(reqBody['allergies'] as List? ?? const []);
+
+      final followups = [
+        {
+          'symptom': 'breathlessness',
+          'display_name': 'Breathlessness',
+          'separation_score': 1.25,
+          'favors': 'Heart attack',
+          'clinical_question': 'Does the patient have breathlessness?',
+          'differential_context':
+              'Differentiates Myocardial Infarction (Heart Attack) vs. Pneumonia (presence favors Myocardial Infarction)',
+        },
+      ].where((f) => !absent.contains(f['symptom'])).toList();
+
       return http.Response(
         jsonEncode({
-          'normalized_symptoms': ['chest_pain', 'sweating'],
+          'normalized_symptoms': reqBody['symptoms'] ?? ['chest_pain', 'sweating'],
           'predictions': [
             {
               'disease': 'Heart attack',
@@ -193,14 +243,7 @@ MockClient _buildMockHttp({bool failConnection = false}) {
               'log_likelihood_lift': 4.12,
             },
           ],
-          'follow_up_symptoms': [
-            {
-              'symptom': 'breathlessness',
-              'display_name': 'Breathlessness',
-              'separation_score': 1.25,
-              'favors': 'Heart attack',
-            },
-          ],
+          'follow_up_symptoms': followups,
           'triage': {
             'urgency': 'Critical',
             'specialist': 'Cardiologist / Emergency Medicine',
@@ -212,6 +255,23 @@ MockClient _buildMockHttp({bool failConnection = false}) {
             'precautions': [],
             'warnings': [],
             'differential_alert': false,
+            'news2': hasVitals
+                ? {
+                    'score': 7,
+                    'risk_level': 'High Clinical Risk (Emergency Response)',
+                    'tier': 'CRITICAL',
+                    'alerts': ['Hypotensive Shock (Systolic 85 mmHg)'],
+                    'has_vitals': true,
+                    'has_red_score': true,
+                    'parameter_scores': {'bp_sys': 3, 'hr': 2, 'spo2': 2},
+                  }
+                : null,
+            'demographic_alerts': reqBody['demographics'] != null
+                ? ['GERIATRIC / DIABETIC RISK: Atypical ischemic presentation is common.']
+                : [],
+            'contraindications': allergies.contains('aspirin_nsaid')
+                ? ['ASPIRIN / NSAID ALLERGY (CARDIAC PROTOCOL): DO NOT administer chewable Aspirin.']
+                : [],
           },
           'inference_trace': [
             {
@@ -233,16 +293,17 @@ MockClient _buildMockHttp({bool failConnection = false}) {
 }
 
 void main() {
-  testWidgets('Doctor triage flow renders urgency, specialist, and progressive logic',
+  testWidgets('Doctor triage flow renders urgency, hallmarks, specialist, and progressive logic',
       (WidgetTester tester) async {
     final client = VitalApiClient(httpClient: _buildMockHttp());
     await tester.pumpWidget(VitalAiApp(apiClient: client));
     await tester.pumpAndSettle();
 
     expect(find.text('VitalAI Clinical Triage'), findsOneWidget);
-    expect(find.text('API Ready'), findsOneWidget);
+    expect(find.text('API Ready'), findsNothing);
     expect(find.text('Chest Pain'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Chest Pain'));
     await tester.tap(find.text('Chest Pain'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Sweating'));
@@ -259,6 +320,8 @@ void main() {
     expect(find.text('Refer to: Cardiologist / Emergency Medicine'), findsOneWidget);
     expect(find.textContaining('Acute Coronary / Cardiac Red Flag'), findsOneWidget);
     expect(find.textContaining('Shares Chest Pain, Sweating'), findsOneWidget);
+    // Matched hallmark badges render properly
+    expect(find.text('✓ Chest Pain'), findsWidgets);
 
     // Alternative causes & rule trace start collapsed to reduce cognitive load.
     final altHeader = find.textContaining('Other Possible Causes');
@@ -294,7 +357,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Alias search + Enter adds top match
-    await tester.enterText(find.byType(TextField), 'dyspnea');
+    await tester.enterText(find.byType(TextField).first, 'dyspnea');
     await tester.pumpAndSettle();
     expect(find.text('Breathlessness (dyspnea)'), findsOneWidget);
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -349,17 +412,31 @@ void main() {
     expect(find.textContaining('PASS_LOW_MISTAKE_NO_OVERFIT'), findsOneWidget);
   });
 
-  testWidgets('Dark theme toggle and bulk symptom extractor work smoothly',
+  testWidgets('Dark theme is default (zero purple), toggles to light, and bulk parser works',
       (WidgetTester tester) async {
     final client = VitalApiClient(httpClient: _buildMockHttp());
     await tester.pumpWidget(VitalAiApp(apiClient: client));
     await tester.pumpAndSettle();
 
-    // Toggle light -> dark
-    expect(find.byIcon(Icons.dark_mode_outlined), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.dark_mode_outlined));
-    await tester.pumpAndSettle();
+    // Dark mode is default -> light_mode icon is shown to switch to light
+    final scaffoldCtx = tester.element(find.byType(Scaffold));
+    final darkScheme = Theme.of(scaffoldCtx).colorScheme;
+    expect(darkScheme.brightness, Brightness.dark);
+    // Verify strictly zero purple hue (primary/secondary/tertiary are teal/sky/emerald)
+    expect(darkScheme.primary, const Color(0xFF14B8A6));
+    expect(darkScheme.secondary, const Color(0xFF38BDF8));
+    expect(darkScheme.tertiary, const Color(0xFF10B981));
+
     expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.light_mode_outlined));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.dark_mode_outlined), findsOneWidget);
+
+    // Voice dictation controls are visible without noisy provider tags
+    expect(find.text('Voice Input'), findsOneWidget);
+    expect(find.text('Live Voice'), findsOneWidget);
+    expect(find.text('Offline Voice'), findsOneWidget);
+    expect(find.text('Paste note / bulk list'), findsOneWidget);
 
     // Open bulk paste extractor, extract & assess
     await tester.tap(find.text('Paste note / bulk list'));
@@ -377,13 +454,135 @@ void main() {
     expect(find.text('CRITICAL URGENCY'), findsOneWidget);
   });
 
+  testWidgets('NEWS2 vitals, safety alerts, Confirmed Absent, History save/restore, and Print Report work',
+      (WidgetTester tester) async {
+    Map<String, dynamic>? lastPredict;
+    String? printedHtml;
+    final historyStore = <Map<String, dynamic>>[
+      {
+        'id': 'REC-OLD',
+        'timestamp': '2026-11-26 10:00',
+        'patient_name': "O'Brien",
+        'primary_disease': 'Cutaneous Fungal Infection',
+        'primary_probability': 0.95,
+        'urgency': 'Low',
+        'specialist': 'Dermatologist',
+        'symptoms': ['cough'],
+        'absent_symptoms': [],
+        'vitals': null,
+        'demographics': {'name': "O'Brien", 'age': 32, 'sex': 'male', 'comorbidities': []},
+        'chronology': {'onset': 'acute', 'duration': ''},
+        'allergies': [],
+        'contraindications': [],
+        'news2_score': 0,
+        'news2_tier': 'LOW',
+      },
+    ];
+
+    final client = VitalApiClient(
+      httpClient: _buildMockHttp(
+        historyStore: historyStore,
+        onPredictPayload: (body) => lastPredict = body,
+      ),
+    );
+
+    await tester.pumpWidget(
+      VitalAiApp(
+        apiClient: client,
+        onPrintReport: (html, fileName) async {
+          printedHtml = html;
+          return 'Printed $fileName';
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Expand Vitals & NEWS2 tab and enter shock vitals
+    await tester.tap(find.text('Vitals & NEWS2'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Heart Rate'), '125');
+    await tester.enterText(find.widgetWithText(TextField, 'Systolic BP'), '85');
+    await tester.enterText(find.widgetWithText(TextField, 'SpO2'), '93');
+    await tester.pumpAndSettle();
+    expect(find.text('NEWS2: 7 (CRITICAL)'), findsOneWidget);
+
+    // Switch through Demographics & Chronology tabs (verifies zero dropdown overflow)
+    await tester.tap(find.text('Demographics'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chronology'));
+    await tester.pumpAndSettle();
+    expect(find.text('Symptom Onset Speed'), findsOneWidget);
+
+    // Switch to Allergies & Safety tab and toggle Aspirin allergy
+    await tester.tap(find.text('Allergies & Safety'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Aspirin / NSAID Allergy'));
+    await tester.pumpAndSettle();
+
+    // Select Chest Pain + Sweating and run triage
+    await tester.ensureVisible(find.text('Chest Pain'));
+    await tester.tap(find.text('Chest Pain'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Sweating'));
+    await tester.tap(find.text('Sweating'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Assess Triage'));
+    await tester.tap(find.text('Assess Triage'));
+    await tester.pumpAndSettle();
+
+    expect(lastPredict?['vitals'], isNotNull);
+    expect(find.text('NEWS2 SCORE: 7'), findsOneWidget);
+    expect(find.textContaining('ASPIRIN / NSAID ALLERGY'), findsOneWidget);
+
+    // Follow-Up Questions card is promoted ABOVE Top Differential Possibilities (zero scroll!)
+    final followUpTitle = find.text('Quick Follow-Up Questions');
+    final diffTitle = find.text('Top Differential Possibilities');
+    expect(followUpTitle, findsOneWidget);
+    expect(
+      tester.getTopLeft(followUpTitle).dy,
+      lessThan(tester.getTopLeft(diffTitle).dy),
+    );
+
+    // Mark follow-up symptom as Confirmed Absent via clear 'No' button
+    await tester.ensureVisible(find.text('No'));
+    await tester.tap(find.text('No'));
+    await tester.pumpAndSettle();
+    expect(lastPredict?['absent_symptoms'], contains('breathlessness'));
+    expect(find.text('No Breathlessness'), findsOneWidget);
+
+    // Print report generates clean HTML sheet
+    await tester.ensureVisible(find.text('Print Report'));
+    await tester.tap(find.text('Print Report'));
+    await tester.pumpAndSettle();
+    expect(printedHtml, contains('VitalAI — Clinical Decision Support'));
+    expect(printedHtml, contains('NEWS2: 7'));
+
+    // Save to persistent History
+    await tester.ensureVisible(find.text('Save History'));
+    await tester.tap(find.text('Save History'));
+    await tester.pumpAndSettle();
+    expect(find.text('History (2)'), findsOneWidget);
+
+    // Open History drawer & load O'Brien (null vitals) -> MUST clear prior vitals (zero bleed!)
+    await tester.tap(find.text('History (2)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining("O'Brien"), findsOneWidget);
+    await tester.tap(find.text('Load').last);
+    await tester.pumpAndSettle();
+
+    // Stale NEWS2 badge must be gone after restoring a null-vitals record!
+    expect(find.text('NEWS2: 7 (CRITICAL)'), findsNothing);
+    expect(lastPredict?['vitals'], isNull);
+  });
+
   testWidgets('Offline backend displays retry banner cleanly',
       (WidgetTester tester) async {
     final client = VitalApiClient(httpClient: _buildMockHttp(failConnection: true));
     await tester.pumpWidget(VitalAiApp(apiClient: client));
     await tester.pumpAndSettle();
 
-    expect(find.text('Offline'), findsOneWidget);
+    expect(find.textContaining('Cannot reach backend'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
   });
 }

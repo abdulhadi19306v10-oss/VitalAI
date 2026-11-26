@@ -167,3 +167,137 @@ def test_parse_symptoms_endpoint_extracts_and_rejects_blank() -> None:
     assert blank.status_code == 422
 
 
+def test_predict_with_clinical_context_absent_symptoms_and_accurate_followups() -> None:
+    client = TestClient(create_app())
+    resp = client.post(
+        "/predict",
+        json={
+            "symptoms": ["chest_pain", "breathlessness", "sweating"],
+            "absent_symptoms": ["vomiting"],
+            "vitals": {"hr": 128, "bp_sys": 86, "spo2": 91, "temp": 37.1, "rr": 26},
+            "demographics": {
+                "name": "PT-9041",
+                "age": 67,
+                "sex": "male",
+                "smoking": "active",
+                "comorbidities": ["diabetes", "coronary_artery_disease"],
+            },
+            "chronology": {"onset": "hyperacute_sudden", "duration": "30 minutes"},
+            "allergies": ["aspirin_nsaid"],
+            "contraindications": ["active_bleeding"],
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+
+    # Absent symptom filtered out of follow-ups & no self-comparison bug
+    followup_keys = [f["symptom"] for f in body["follow_up_symptoms"]]
+    assert "vomiting" not in followup_keys
+    for f in body["follow_up_symptoms"]:
+        assert f["clinical_question"]
+        assert "vs. Myocardial Infarction (Heart Attack)" not in f["differential_context"]
+
+    # NEWS2, demographic alerts, contraindications populated via FOL
+    triage = body["triage"]
+    assert triage["urgency"] == "Critical"
+    assert triage["news2"]["score"] >= 10
+    assert triage["news2"]["tier"] == "CRITICAL"
+    assert len(triage["demographic_alerts"]) >= 2
+    assert len(triage["contraindications"]) >= 2
+
+
+def test_export_docx_includes_vitals_news2_and_contraindications() -> None:
+    client = TestClient(create_app())
+    resp = client.post(
+        "/export-docx",
+        json={
+            "symptoms": ["itching", "skin_rash", "nodal_skin_eruptions"],
+            "patient_name": "Shock Patient",
+            "vitals": {"hr": 140, "bp_sys": 80, "bp_dia": 50, "spo2": 88, "temp": 34.5, "rr": 28},
+            "demographics": {"age": 54, "sex": "female"},
+            "allergies": ["penicillin"],
+        },
+    )
+    assert resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        doc_xml = zf.read("word/document.xml")
+    root = ET.fromstring(doc_xml)
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    full_text = "\n".join(t.text or "" for t in root.findall(".//w:t", ns))
+    assert "Patient: Shock Patient" in full_text
+    assert "CRITICAL" in full_text
+    assert "NEWS2:" in full_text
+    assert "PENICILLIN" in full_text
+
+
+def test_persistent_history_crud_isolated(tmp_path: Path) -> None:
+    history_file = tmp_path / "consultation_history.json"
+    client = TestClient(create_app(history_file=history_file))
+
+    assert client.get("/history").json() == []
+
+    saved = client.post(
+        "/history",
+        json={
+            "patient_name": "O'Brien",
+            "primary_disease": "Myocardial Infarction (Heart Attack)",
+            "primary_probability": 0.94,
+            "urgency": "Critical",
+            "specialist": "Cardiologist / Emergency Medicine",
+            "symptoms": ["chest_pain", "breathlessness", "sweating"],
+            "absent_symptoms": ["vomiting"],
+            "vitals": {"hr": 122, "bp_sys": 88, "spo2": 92},
+            "demographics": {"name": "O'Brien", "age": 66, "sex": "male", "comorbidities": ["diabetes"]},
+            "chronology": {"onset": "hyperacute_sudden", "duration": "20 min"},
+            "allergies": ["aspirin_nsaid"],
+            "contraindications": [],
+            "news2_score": 7,
+            "news2_tier": "CRITICAL",
+        },
+    )
+    assert saved.status_code == 200
+    rec = saved.json()
+    assert rec["id"].startswith("REC-")
+    assert rec["patient_name"] == "O'Brien"
+
+    listed = client.get("/history").json()
+    assert len(listed) == 1
+    assert listed[0]["id"] == rec["id"]
+
+    deleted = client.delete(f"/history/{rec['id']}")
+    assert deleted.status_code == 200
+    assert client.get("/history").json() == []
+
+
+def test_transcribe_endpoint_validates_empty_and_returns_sentence(monkeypatch) -> None:
+    from backend.ml.voice_transcriber import TranscriptionResult
+
+    client = TestClient(create_app())
+
+    empty_resp = client.post(
+        "/transcribe",
+        files={"file": ("empty.webm", b"", "audio/webm")},
+    )
+    assert empty_resp.status_code == 400
+
+    monkeypatch.setattr(
+        "backend.api.app.transcribe_audio_bytes",
+        lambda audio_bytes, **kwargs: TranscriptionResult(
+            transcript="I have chest pain and shortness of breath.",
+            mode="faster_whisper:base.en",
+            language="en",
+            note="Transcribed offline using faster-whisper (base.en, CPU INT8).",
+        ),
+    )
+
+    ok_resp = client.post(
+        "/transcribe",
+        files={"file": ("clip.webm", b"FAKEAUDIOBYTES", "audio/webm")},
+        data={"engine": "auto"},
+    )
+    assert ok_resp.status_code == 200
+    body = ok_resp.json()
+    assert body["transcript"] == "I have chest pain and shortness of breath."
+    assert body["mode"] == "faster_whisper:base.en"
+
+

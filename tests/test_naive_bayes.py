@@ -86,3 +86,39 @@ def test_full_evaluation_and_train_pipeline(tmp_path: Path) -> None:
     assert audit["cv_error_rate"] <= 0.05
     assert abs(audit["cv_generalization_gap"]) <= 0.05
     assert audit["status"] == "PASS_LOW_MISTAKE_NO_OVERFIT"
+
+
+def test_clinical_priors_and_negative_evidence_update_posteriors(tmp_path: Path) -> None:
+    bundle = load_dataset(FIXTURE_CSV)
+    uniform = MultinomialNaiveBayes(alpha=0.5).fit(
+        bundle.X_train, bundle.y_train, feature_names=bundle.feature_names
+    )
+    weighted = MultinomialNaiveBayes(
+        alpha=0.5,
+        class_prior_weights={"Heart attack": 0.25, "Pneumonia": 3.0},
+    ).fit(bundle.X_train, bundle.y_train, feature_names=bundle.feature_names)
+
+    x = np.zeros(len(bundle.feature_names), dtype=np.int64)
+    x[bundle.feature_names.index("chest_pain")] = 1
+
+    ha_idx = int(np.where(uniform.classes_ == "Heart attack")[0][0])
+    p_uniform = float(uniform.predict_proba(x[None, :])[0, ha_idx])
+    p_weighted = float(weighted.predict_proba(x[None, :])[0, ha_idx])
+    assert p_weighted < p_uniform
+
+    # Confirming hallmark cardiac symptoms absent applies Bayesian negative evidence
+    x_abs = np.zeros(len(bundle.feature_names), dtype=np.int64)
+    for sym in ("sweating", "breathlessness"):
+        x_abs[bundle.feature_names.index(sym)] = 1
+    p_after_absent = float(
+        weighted.predict_proba(x[None, :], X_absent=x_abs[None, :])[0, ha_idx]
+    )
+    assert p_after_absent < p_weighted * 0.25
+
+    # Prevalence and weighted priors survive save/load roundtrip exactly
+    weighted.save(tmp_path, prefix="weighted")
+    reloaded = _BaseNaiveBayes.load(tmp_path, prefix="weighted")
+    p_reloaded = float(
+        reloaded.predict_proba(x[None, :], X_absent=x_abs[None, :])[0, ha_idx]
+    )
+    assert np.isclose(p_after_absent, p_reloaded, atol=1e-10)

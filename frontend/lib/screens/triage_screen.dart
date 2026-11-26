@@ -53,6 +53,9 @@ class _TriageScreenState extends State<TriageScreen> {
   bool _savingHistory = false;
 
   PredictResponse? _result;
+  List<FollowUpSymptom> _liveFollowUps = const [];
+  bool _loadingFollowUps = false;
+  int _followUpSeq = 0;
   ParseSymptomsResponse? _lastParseFeedback;
   bool _loadingCatalog = true;
   bool _predicting = false;
@@ -117,6 +120,32 @@ class _TriageScreenState extends State<TriageScreen> {
     }
   }
 
+  Future<void> _refreshLiveFollowUps() async {
+    if (!_connected || _selectedKeys.isEmpty) {
+      setState(() {
+        _liveFollowUps = const [];
+        _loadingFollowUps = false;
+      });
+      return;
+    }
+    final seq = ++_followUpSeq;
+    setState(() => _loadingFollowUps = true);
+    try {
+      final items = await widget.apiClient.suggestFollowUps(
+        _selectedKeys.toList(),
+        absentSymptoms: _absentKeys.toList(),
+      );
+      if (!mounted || seq != _followUpSeq) return;
+      setState(() {
+        _liveFollowUps = items;
+        _loadingFollowUps = false;
+      });
+    } catch (_) {
+      if (!mounted || seq != _followUpSeq) return;
+      setState(() => _loadingFollowUps = false);
+    }
+  }
+
   void _toggleSymptom(String key) {
     setState(() {
       if (_selectedKeys.contains(key)) {
@@ -125,7 +154,13 @@ class _TriageScreenState extends State<TriageScreen> {
         _selectedKeys.add(key);
         _absentKeys.remove(key);
       }
+      if (_selectedKeys.isEmpty) {
+        _liveFollowUps = const [];
+      }
     });
+    if (_result == null && _selectedKeys.isNotEmpty) {
+      _refreshLiveFollowUps();
+    }
   }
 
   void _applyPreset(List<String> keys) {
@@ -173,6 +208,8 @@ class _TriageScreenState extends State<TriageScreen> {
       }
       if (autoAssess && _selectedKeys.isNotEmpty) {
         await _runPrediction();
+      } else if (_result == null && _selectedKeys.isNotEmpty) {
+        await _refreshLiveFollowUps();
       }
     } catch (err) {
       if (!mounted) return;
@@ -221,6 +258,7 @@ class _TriageScreenState extends State<TriageScreen> {
     setState(() {
       _selectedKeys.clear();
       _absentKeys.clear();
+      _liveFollowUps = const [];
       _result = null;
       _lastParseFeedback = null;
     });
@@ -254,7 +292,11 @@ class _TriageScreenState extends State<TriageScreen> {
       _selectedKeys.add(key);
       _absentKeys.remove(key);
     });
-    _runPrediction();
+    if (_result != null) {
+      _runPrediction();
+    } else {
+      _refreshLiveFollowUps();
+    }
   }
 
   void _markSymptomAbsent(String key) {
@@ -263,14 +305,22 @@ class _TriageScreenState extends State<TriageScreen> {
       _absentKeys.add(key);
     });
     if (_selectedKeys.isNotEmpty) {
-      _runPrediction();
+      if (_result != null) {
+        _runPrediction();
+      } else {
+        _refreshLiveFollowUps();
+      }
     }
   }
 
   void _removeAbsentSymptom(String key) {
     setState(() => _absentKeys.remove(key));
     if (_selectedKeys.isNotEmpty) {
-      _runPrediction();
+      if (_result != null) {
+        _runPrediction();
+      } else {
+        _refreshLiveFollowUps();
+      }
     }
   }
 
@@ -872,13 +922,20 @@ class _TriageScreenState extends State<TriageScreen> {
                             key: _resultsAnchorKey,
                             child: TriageResultPanel(
                               result: _result,
+                              selectedSymptoms: _selectedKeys,
                               absentSymptoms: _absentKeys,
+                              liveFollowUps: _liveFollowUps,
+                              isLoadingFollowUps: _loadingFollowUps,
                               symptomDisplayByKey: displayByKey,
                               isExporting: _exporting,
                               isSavingHistory: _savingHistory,
                               onAddFollowUpSymptom: _addFollowUpSymptom,
                               onMarkSymptomAbsent: _markSymptomAbsent,
                               onRemoveAbsentSymptom: _removeAbsentSymptom,
+                              onRunTriageNow:
+                                  (_selectedKeys.isNotEmpty && _connected && !_predicting)
+                                      ? _runPrediction
+                                      : null,
                               onCopySummary: _copySummary,
                               onExportWord: _exportWordNote,
                               onSaveHistory: _saveToPersistentHistory,

@@ -146,6 +146,47 @@ class ExportDocxRequest(PredictRequest):
     patient_name: str = Field(default="", max_length=120)
 
 
+class SuggestFollowUpsRequest(BaseModel):
+    """Lightweight pre-triage request for live follow-up questions as symptoms are selected."""
+
+    symptoms: list[str] = Field(..., min_length=1)
+    absent_symptoms: list[str] = Field(default_factory=list)
+    max_questions: int = Field(default=4, ge=1, le=6)
+
+    @field_validator("symptoms")
+    @classmethod
+    def normalize_symptoms(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            norm = resolve_symptom_key(raw)
+            if norm and norm not in seen:
+                seen.add(norm)
+                cleaned.append(norm)
+        if not cleaned:
+            raise ValueError("At least one valid non-empty symptom must be provided.")
+        return cleaned
+
+    @field_validator("absent_symptoms")
+    @classmethod
+    def normalize_absent(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            norm = resolve_symptom_key(raw)
+            if norm and norm not in seen:
+                seen.add(norm)
+                cleaned.append(norm)
+        return cleaned
+
+
+class SuggestFollowUpsResponse(BaseModel):
+    normalized_symptoms: list[str]
+    follow_up_symptoms: list[FollowUpSymptom]
+    symptom_count: int
+    low_confidence: bool
+
+
 class News2Summary(BaseModel):
     score: int = 0
     risk_level: str = "Normal Physiological Range"
@@ -197,6 +238,7 @@ class FollowUpSymptom(BaseModel):
     favors: str
     clinical_question: str = ""
     differential_context: str = ""
+    symptom_description: str = ""
 
 
 class UncertaintySummary(BaseModel):

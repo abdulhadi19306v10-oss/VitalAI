@@ -2,6 +2,7 @@
   "model_type": "multinomial",
   "alpha": 0.1,
   "fit_prior": true,
+  "clinical_priors_enabled": true,
   "classes": [
     "(vertigo) Paroymsal Positional Vertigo",
     "AIDS",

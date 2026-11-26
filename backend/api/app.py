@@ -33,6 +33,8 @@ from backend.api.schemas import (
     SymptomContribution,
     SymptomItem,
     SymptomsResponse,
+    SuggestFollowUpsRequest,
+    SuggestFollowUpsResponse,
     TranscribeResponse,
     TriageOutcome,
     UncertaintySummary,
@@ -41,7 +43,11 @@ from backend.logic.expert_system import ClinicalContext, TriageExpertSystem
 from backend.logic.knowledge_base import DISEASE_KB, URGENCY_RANK, get_disease_profile
 from backend.ml.data_loader import format_symptom_display, normalize_symptom_key
 from backend.ml.naive_bayes import _BaseNaiveBayes
-from backend.ml.symptom_aliases import get_aliases_for_symptom, get_symptom_category
+from backend.ml.symptom_aliases import (
+    get_aliases_for_symptom,
+    get_symptom_category,
+    get_symptom_description,
+)
 from backend.ml.symptom_parser import parse_symptoms_smart, resolve_llm_config
 from backend.ml.voice_transcriber import is_local_stt_available, transcribe_audio_bytes
 
@@ -283,7 +289,14 @@ def create_app(
         for sym in payload.symptoms:
             x[runtime.feature_index[sym]] = 1
 
-        analysis = model.predict_detailed(x, top_k=payload.top_k)
+        x_abs: np.ndarray | None = None
+        if payload.absent_symptoms:
+            x_abs = np.zeros(len(model.feature_names_), dtype=np.int64)
+            for sym in payload.absent_symptoms:
+                if sym in runtime.feature_index and sym not in payload.symptoms:
+                    x_abs[runtime.feature_index[sym]] = 1
+
+        analysis = model.predict_detailed(x, top_k=payload.top_k, x_absent=x_abs)
         context = _build_clinical_context(payload)
         triage = runtime.expert.evaluate(payload.symptoms, analysis, context=context)
 
@@ -412,21 +425,21 @@ def create_app(
             disp = runtime.display_names.get(sym_key, format_symptom_display(sym_key))
             favors_raw = str(item["favors"])
             favors_disp = get_disease_profile(favors_raw).display_name
-            if len(candidates) > 1:
-                diff_ctx = (
-                    f"Differentiates {top_cand.display_name} vs. {runner_up_disp} "
-                    f"(presence favors {favors_disp})"
-                )
+            if len(candidates) > 1 and favors_disp != top_cand.display_name:
+                diff_ctx = f"Helps distinguish {top_cand.display_name} vs. {favors_disp}"
+            elif len(candidates) > 1:
+                diff_ctx = f"Helps distinguish {top_cand.display_name} vs. {runner_up_disp}"
             else:
-                diff_ctx = f"Presence favors {favors_disp}"
+                diff_ctx = f"Presence supports {favors_disp}"
             followups.append(
                 FollowUpSymptom(
                     symptom=sym_key,
                     display_name=disp,
                     separation_score=float(item["separation_score"]),
                     favors=favors_raw,
-                    clinical_question=f"Does the patient have {disp.lower()}?",
+                    clinical_question=f"Do you also have {disp.lower()}?",
                     differential_context=diff_ctx,
+                    symptom_description=get_symptom_description(sym_key),
                 )
             )
 
@@ -493,6 +506,63 @@ def create_app(
     @service.post("/predict", response_model=PredictResponse)
     def predict(payload: PredictRequest) -> PredictResponse:
         return _run_triage_pipeline(payload)
+
+    @service.post("/suggest-followups", response_model=SuggestFollowUpsResponse)
+    def suggest_followups(payload: SuggestFollowUpsRequest) -> SuggestFollowUpsResponse:
+        """Return diverse high-information-gain follow-up questions BEFORE full triage."""
+        model = runtime.require_model()
+        valid_syms = [s for s in payload.symptoms if s in runtime.feature_index]
+        if not valid_syms:
+            raise HTTPException(
+                status_code=400,
+                detail="No recognized symptom keys were supplied.",
+            )
+        x = np.zeros(len(model.feature_names_), dtype=np.int64)
+        for sym in valid_syms:
+            x[runtime.feature_index[sym]] = 1
+
+        x_abs: np.ndarray | None = None
+        if payload.absent_symptoms:
+            x_abs = np.zeros(len(model.feature_names_), dtype=np.int64)
+            for sym in payload.absent_symptoms:
+                if sym in runtime.feature_index and sym not in valid_syms:
+                    x_abs[runtime.feature_index[sym]] = 1
+
+        analysis = model.predict_detailed(x, top_k=4, x_absent=x_abs)
+        absent_set = set(payload.absent_symptoms)
+        items: list[FollowUpSymptom] = []
+        for item in analysis.discriminating_followups:
+            sym_key = item["symptom"]
+            if sym_key in absent_set:
+                continue
+            disp = runtime.display_names.get(sym_key, format_symptom_display(sym_key))
+            favors_raw = str(item["favors"])
+            items.append(
+                FollowUpSymptom(
+                    symptom=sym_key,
+                    display_name=disp,
+                    separation_score=float(item["separation_score"]),
+                    favors=favors_raw,
+                    clinical_question=f"Do you also have {disp.lower()}?",
+                    differential_context="",
+                    symptom_description=get_symptom_description(sym_key),
+                )
+            )
+            if len(items) >= payload.max_questions:
+                break
+
+        top1_prob = float(analysis.top_predictions[0]["probability"])
+        low_conf = (
+            top1_prob < 0.65
+            or analysis.confidence_margin < 0.20
+            or len(valid_syms) <= 1
+        )
+        return SuggestFollowUpsResponse(
+            normalized_symptoms=valid_syms,
+            follow_up_symptoms=items,
+            symptom_count=len(valid_syms),
+            low_confidence=low_conf,
+        )
 
     @service.post("/export-docx")
     def export_docx(payload: ExportDocxRequest) -> Response:

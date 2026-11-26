@@ -350,9 +350,7 @@ def _rule_high_urgency_differential_safety(
             continue
         cand_profile = get_disease_profile(cand_disease)
         if URGENCY_RANK[cand_profile.base_urgency] > top_rank:
-            target_urgency = (
-                "Critical" if cand_profile.base_urgency == "Critical" else "High"
-            )
+            target_urgency = cand_profile.base_urgency
             matches.append(
                 (
                     [wm.query("DifferentialAlert")[0], cand_fact],

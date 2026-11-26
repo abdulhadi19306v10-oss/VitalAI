@@ -13,6 +13,7 @@ MockClient _buildMockHttp({
   List<Map<String, dynamic>>? historyStore,
   void Function(Map<String, dynamic> body)? onPredictPayload,
   void Function(Map<String, dynamic> body)? onExportPayload,
+  void Function(Map<String, dynamic> body)? onSuggestFollowUpsPayload,
 }) {
   final savedRecords = historyStore ?? <Map<String, dynamic>>[];
 
@@ -158,6 +159,47 @@ MockClient _buildMockHttp({
         headers: jsonHeaders,
       );
     }
+    if (request.url.path == '/suggest-followups') {
+      final reqBody = jsonDecode(request.body) as Map<String, dynamic>;
+      onSuggestFollowUpsPayload?.call(reqBody);
+      final selected = List<String>.from(reqBody['symptoms'] as List? ?? const []);
+      final absent =
+          List<String>.from(reqBody['absent_symptoms'] as List? ?? const []);
+      final allFollowups = [
+        {
+          'symptom': 'cough',
+          'display_name': 'Cough',
+          'separation_score': 0.81,
+          'favors': 'Common Cold',
+          'clinical_question': 'Do you also have cough?',
+          'differential_context': '',
+          'symptom_description':
+              'Repeated coughing, whether dry and hacking or wet.',
+        },
+        {
+          'symptom': 'breathlessness',
+          'display_name': 'Breathlessness',
+          'separation_score': 0.62,
+          'favors': 'Heart attack',
+          'clinical_question': 'Do you also have breathlessness?',
+          'differential_context': '',
+          'symptom_description':
+              'Feeling short of breath, winded, or working harder than usual to breathe.',
+        },
+      ]
+          .where((f) =>
+              !selected.contains(f['symptom']) &&
+              !absent.contains(f['symptom']))
+          .toList();
+      return http.Response(
+        jsonEncode({
+          'normalized_symptoms': selected,
+          'follow_up_symptoms': allFollowups,
+        }),
+        200,
+        headers: jsonHeaders,
+      );
+    }
     if (request.url.path == '/predict') {
       final reqBody = jsonDecode(request.body) as Map<String, dynamic>;
       onPredictPayload?.call(reqBody);
@@ -171,9 +213,11 @@ MockClient _buildMockHttp({
           'display_name': 'Breathlessness',
           'separation_score': 1.25,
           'favors': 'Heart attack',
-          'clinical_question': 'Does the patient have breathlessness?',
+          'clinical_question': 'Do you also have breathlessness?',
           'differential_context':
-              'Differentiates Myocardial Infarction (Heart Attack) vs. Pneumonia (presence favors Myocardial Infarction)',
+              'Differentiates Myocardial Infarction (Heart Attack) vs. Pneumonia',
+          'symptom_description':
+              'Feeling short of breath, winded, or working harder than usual to breathe.',
         },
       ].where((f) => !absent.contains(f['symptom'])).toList();
 
@@ -574,6 +618,60 @@ void main() {
     // Stale NEWS2 badge must be gone after restoring a null-vitals record!
     expect(find.text('NEWS2: 7 (CRITICAL)'), findsNothing);
     expect(lastPredict?['vitals'], isNull);
+  });
+
+  testWidgets('Live follow-up questions appear immediately upon selecting a symptom before Assess Triage',
+      (WidgetTester tester) async {
+    Map<String, dynamic>? lastFollowUpReq;
+    Map<String, dynamic>? lastPredictReq;
+    final client = VitalApiClient(
+      httpClient: _buildMockHttp(
+        onSuggestFollowUpsPayload: (body) => lastFollowUpReq = body,
+        onPredictPayload: (body) => lastPredictReq = body,
+      ),
+    );
+    await tester.pumpWidget(VitalAiApp(apiClient: client));
+    await tester.pumpAndSettle();
+
+    // Empty state initially
+    expect(find.text('Ready for Clinical Triage'), findsOneWidget);
+    expect(find.text('Quick Follow-Up Questions'), findsNothing);
+
+    // Select single symptom -> live follow-up questions appear immediately BEFORE pressing Assess Triage
+    await tester.ensureVisible(find.text('Chest Pain'));
+    await tester.tap(find.text('Chest Pain'));
+    await tester.pumpAndSettle();
+
+    expect(lastPredictReq, isNull);
+    expect(lastFollowUpReq?['symptoms'], contains('chest_pain'));
+    expect(find.text('Quick Follow-Up Questions'), findsOneWidget);
+    expect(find.text('Guided Intake'), findsOneWidget);
+    expect(find.text('Do you also have cough?'), findsOneWidget);
+    expect(
+      find.text('Repeated coughing, whether dry and hacking or wet.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Helps distinguish'), findsNothing);
+    expect(find.text('Assess Triage Now'), findsOneWidget);
+
+    // Answering No marks symptom absent and refreshes live follow-ups without forcing triage yet
+    await tester.ensureVisible(find.text('No').first);
+    await tester.tap(find.text('No').first);
+    await tester.pumpAndSettle();
+
+    expect(lastPredictReq, isNull);
+    expect(lastFollowUpReq?['absent_symptoms'], contains('cough'));
+    expect(find.text('No Cough'), findsOneWidget);
+    expect(find.text('Do you also have cough?'), findsNothing);
+
+    // Tapping Assess Triage Now submits selected + confirmed-absent symptoms
+    await tester.ensureVisible(find.text('Assess Triage Now'));
+    await tester.tap(find.text('Assess Triage Now'));
+    await tester.pumpAndSettle();
+
+    expect(lastPredictReq?['symptoms'], contains('chest_pain'));
+    expect(lastPredictReq?['absent_symptoms'], contains('cough'));
+    expect(find.text('CRITICAL URGENCY'), findsOneWidget);
   });
 
   testWidgets('Offline backend displays retry banner cleanly',

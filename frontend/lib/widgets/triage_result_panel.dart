@@ -7,13 +7,17 @@ import 'clinical_animations.dart';
 /// interactive Yes/Absent follow-ups, hallmark badges, and zero-purple palettes.
 class TriageResultPanel extends StatelessWidget {
   final PredictResponse? result;
+  final Set<String> selectedSymptoms;
   final Set<String> absentSymptoms;
+  final List<FollowUpSymptom> liveFollowUps;
+  final bool isLoadingFollowUps;
   final Map<String, String> symptomDisplayByKey;
   final bool isExporting;
   final bool isSavingHistory;
   final ValueChanged<String> onAddFollowUpSymptom;
   final ValueChanged<String>? onMarkSymptomAbsent;
   final ValueChanged<String>? onRemoveAbsentSymptom;
+  final VoidCallback? onRunTriageNow;
   final ValueChanged<PredictResponse> onCopySummary;
   final ValueChanged<PredictResponse> onExportWord;
   final ValueChanged<PredictResponse>? onSaveHistory;
@@ -22,13 +26,17 @@ class TriageResultPanel extends StatelessWidget {
   const TriageResultPanel({
     super.key,
     required this.result,
+    this.selectedSymptoms = const {},
     this.absentSymptoms = const {},
+    this.liveFollowUps = const [],
+    this.isLoadingFollowUps = false,
     this.symptomDisplayByKey = const {},
     this.isExporting = false,
     this.isSavingHistory = false,
     required this.onAddFollowUpSymptom,
     this.onMarkSymptomAbsent,
     this.onRemoveAbsentSymptom,
+    this.onRunTriageNow,
     required this.onCopySummary,
     required this.onExportWord,
     this.onSaveHistory,
@@ -113,6 +121,42 @@ class TriageResultPanel extends StatelessWidget {
     final data = result;
 
     if (data == null) {
+      if (selectedSymptoms.isNotEmpty) {
+        final selLabels = selectedSymptoms
+            .map((k) => symptomDisplayByKey[k] ?? k)
+            .toList();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _FollowUpQuestionsCard(
+              title: 'Quick Follow-Up Questions',
+              subtitle:
+                  'Selected: ${selLabels.join(', ')}. Answer a few quick Yes/No questions to narrow down possibilities before assessing.',
+              badgeLabel: 'Guided Intake',
+              followUps: liveFollowUps,
+              absentSymptoms: absentSymptoms,
+              symptomDisplayByKey: symptomDisplayByKey,
+              needsNarrowing: true,
+              isLoading: isLoadingFollowUps,
+              onAddSymptom: onAddFollowUpSymptom,
+              onMarkAbsent: onMarkSymptomAbsent,
+              onRemoveAbsent: onRemoveAbsentSymptom,
+              footerAction: onRunTriageNow != null
+                  ? Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.icon(
+                        onPressed: onRunTriageNow,
+                        icon: const Icon(Icons.medical_services_outlined,
+                            size: 16),
+                        label: const Text('Assess Triage Now'),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        );
+      }
+
       return Card(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 40),
@@ -140,7 +184,7 @@ class TriageResultPanel extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Select patient symptoms on the left, enter optional vitals or safety context above, or load a preset and tap Assess Triage.',
+                'Select a symptom on the left or speak via Voice Input — guided follow-up questions will appear here automatically.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colors.onSurfaceVariant,
@@ -874,22 +918,32 @@ class _ClinicalSafetyAlertsCard extends StatelessWidget {
 }
 
 class _FollowUpQuestionsCard extends StatefulWidget {
+  final String title;
+  final String subtitle;
+  final String? badgeLabel;
   final List<FollowUpSymptom> followUps;
   final Set<String> absentSymptoms;
   final Map<String, String> symptomDisplayByKey;
   final bool needsNarrowing;
+  final bool isLoading;
   final ValueChanged<String> onAddSymptom;
   final ValueChanged<String>? onMarkAbsent;
   final ValueChanged<String>? onRemoveAbsent;
+  final Widget? footerAction;
 
   const _FollowUpQuestionsCard({
+    this.title = 'Quick Follow-Up Questions',
+    this.subtitle = 'Tap Yes or No to immediately refine your assessment.',
+    this.badgeLabel,
     required this.followUps,
     required this.absentSymptoms,
     required this.symptomDisplayByKey,
     required this.needsNarrowing,
+    this.isLoading = false,
     required this.onAddSymptom,
     this.onMarkAbsent,
     this.onRemoveAbsent,
+    this.footerAction,
   });
 
   @override
@@ -903,7 +957,7 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final defaultLimit = widget.needsNarrowing ? 3 : 2;
+    final defaultLimit = widget.needsNarrowing ? 4 : 2;
     final visible = _showAll
         ? widget.followUps.take(5).toList()
         : widget.followUps.take(defaultLimit).toList();
@@ -939,7 +993,7 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
-                        'Quick Follow-Up Questions',
+                        widget.title,
                         style: theme.textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.w800,
                           color: colors.onSurface,
@@ -955,9 +1009,10 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          widget.needsNarrowing
-                              ? 'Helps narrow down'
-                              : 'Optional check',
+                          widget.badgeLabel ??
+                              (widget.needsNarrowing
+                                  ? 'Helps narrow down'
+                                  : 'Optional check'),
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
@@ -970,7 +1025,13 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
                     ],
                   ),
                 ),
-                if (hasMore)
+                if (widget.isLoading)
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else if (hasMore)
                   TextButton(
                     onPressed: () => setState(() => _showAll = !_showAll),
                     style: TextButton.styleFrom(
@@ -988,7 +1049,7 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Tap Yes or No to immediately refine your assessment.',
+              widget.subtitle,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontSize: 12,
@@ -1020,16 +1081,18 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
                                 color: colors.onSurface,
                               ),
                             ),
-                            if (f.differentialContext.isNotEmpty)
+                            if (f.symptomDescription.isNotEmpty) ...[
+                              const SizedBox(height: 2),
                               Text(
-                                f.differentialContext,
-                                maxLines: 1,
+                                f.symptomDescription,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: colors.onSurfaceVariant,
                                   fontSize: 11.5,
                                 ),
                               ),
+                            ],
                           ],
                         ),
                       ),
@@ -1105,6 +1168,10 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
                   }),
                 ],
               ),
+            ],
+            if (widget.footerAction != null) ...[
+              const SizedBox(height: 10),
+              widget.footerAction!,
             ],
           ],
         ),

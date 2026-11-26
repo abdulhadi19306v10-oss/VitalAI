@@ -126,6 +126,39 @@ class VitalApiClient {
     );
   }
 
+  Future<List<FollowUpSymptom>> suggestFollowUps(
+    List<String> symptoms, {
+    List<String> absentSymptoms = const [],
+    int maxQuestions = 4,
+  }) async {
+    final response = await _http
+        .post(
+          _uri('/suggest-followups'),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'symptoms': symptoms,
+            if (absentSymptoms.isNotEmpty) 'absent_symptoms': absentSymptoms,
+            'max_questions': maxQuestions,
+          }),
+        )
+        .timeout(const Duration(seconds: 6));
+    if (response.statusCode != 200) {
+      throw ApiException(
+        _extractError(
+          utf8.decode(response.bodyBytes),
+          'Unable to load follow-up questions',
+        ),
+        statusCode: response.statusCode,
+      );
+    }
+    final data =
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    final list = data['follow_up_symptoms'] as List? ?? const [];
+    return list
+        .map((e) => FollowUpSymptom.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
   Future<Uint8List> exportDocx(
     List<String> symptoms, {
     String patientName = '',

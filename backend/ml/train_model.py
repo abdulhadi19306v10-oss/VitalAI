@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from backend.logic.knowledge_base import CLINICAL_PRIOR_WEIGHTS
 from backend.ml.data_loader import load_dataset
 from backend.ml.evaluate_model import _evaluate_single_model, run_full_evaluation
 from backend.ml.naive_bayes import BernoulliNaiveBayes, MultinomialNaiveBayes
@@ -20,6 +21,7 @@ def train_and_save(
     alpha: float | None = None,
     n_splits: int = 5,
     fit_prior: bool = True,
+    use_clinical_priors: bool = True,
     seed: int = 42,
 ) -> dict[str, Any]:
     """Run evaluation-backed hyperparameter selection, fit final model, and save artifacts."""
@@ -47,9 +49,14 @@ def train_and_save(
         selected_alpha = float(alpha)
 
     cls = MultinomialNaiveBayes if selected_type == "multinomial" else BernoulliNaiveBayes
+    prior_weights = CLINICAL_PRIOR_WEIGHTS if (use_clinical_priors and fit_prior) else None
     eval_rec, model, _, _ = _evaluate_single_model(
         f"{cls.__name__}(alpha={selected_alpha})",
-        lambda: cls(alpha=selected_alpha, fit_prior=fit_prior),
+        lambda: cls(
+            alpha=selected_alpha,
+            fit_prior=fit_prior,
+            class_prior_weights=prior_weights,
+        ),
         bundle,
         n_splits=n_splits,
         seed=seed,

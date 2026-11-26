@@ -261,7 +261,7 @@
   "model_comparison": [
     {
       "model_name": "MultinomialNB(alpha=0.05)",
-      "train_time_ms": 3.7,
+      "train_time_ms": 10.33,
       "train_metrics": {
         "n_samples": 4920,
         "accuracy": 1.0,
@@ -646,7 +646,7 @@
     },
     {
       "model_name": "BernoulliNB(alpha=0.25)",
-      "train_time_ms": 5.1,
+      "train_time_ms": 10.86,
       "train_metrics": {
         "n_samples": 4920,
         "accuracy": 1.0,
@@ -1031,7 +1031,7 @@
     },
     {
       "model_name": "CosineKNN(k=5)",
-      "train_time_ms": 8.19,
+      "train_time_ms": 9.41,
       "train_metrics": {
         "n_samples": 4920,
         "accuracy": 0.99878,

@@ -707,6 +707,7 @@ class FollowUpSymptom {
   final String favors;
   final String clinicalQuestion;
   final String differentialContext;
+  final String symptomDescription;
 
   const FollowUpSymptom({
     required this.symptom,
@@ -715,6 +716,7 @@ class FollowUpSymptom {
     required this.favors,
     this.clinicalQuestion = '',
     this.differentialContext = '',
+    this.symptomDescription = '',
   });
 
   factory FollowUpSymptom.fromJson(Map<String, dynamic> json) {
@@ -725,8 +727,9 @@ class FollowUpSymptom {
       separationScore: (json['separation_score'] as num).toDouble(),
       favors: json['favors'] as String,
       clinicalQuestion: json['clinical_question'] as String? ??
-          'Does the patient have ${disp.toLowerCase()}?',
+          'Do you also have ${disp.toLowerCase()}?',
       differentialContext: json['differential_context'] as String? ?? '',
+      symptomDescription: json['symptom_description'] as String? ?? '',
     );
   }
 }

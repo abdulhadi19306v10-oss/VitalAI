@@ -193,9 +193,10 @@ def test_predict_with_clinical_context_absent_symptoms_and_accurate_followups() 
     # Absent symptom filtered out of follow-ups & no self-comparison bug
     followup_keys = [f["symptom"] for f in body["follow_up_symptoms"]]
     assert "vomiting" not in followup_keys
+    top_display = body["predictions"][0]["display_name"]
     for f in body["follow_up_symptoms"]:
         assert f["clinical_question"]
-        assert "vs. Myocardial Infarction (Heart Attack)" not in f["differential_context"]
+        assert f"{top_display} vs. {top_display}" not in f["differential_context"]
 
     # NEWS2, demographic alerts, contraindications populated via FOL
     triage = body["triage"]
@@ -299,5 +300,91 @@ def test_transcribe_endpoint_validates_empty_and_returns_sentence(monkeypatch) -
     body = ok_resp.json()
     assert body["transcript"] == "I have chest pain and shortness of breath."
     assert body["mode"] == "faster_whisper:base.en"
+
+
+def test_single_symptom_chest_pain_calibration_and_negative_evidence() -> None:
+    client = TestClient(create_app())
+
+    # Isolated chest pain should not panic immediately to Heart Attack / Critical
+    resp = client.post("/predict", json={"symptoms": ["chest_pain"], "top_k": 5})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["predictions"][0]["disease"] != "Heart attack"
+    assert body["triage"]["urgency"] != "Critical"
+    assert len(body["follow_up_symptoms"]) >= 3
+    # Diverse follow-ups should span multiple distinct candidate diseases
+    favored = {f["favors"] for f in body["follow_up_symptoms"]}
+    assert len(favored) >= 2
+
+    # Confirming sweating & breathlessness absent further suppresses Heart attack
+    resp_neg = client.post(
+        "/predict",
+        json={
+            "symptoms": ["chest_pain"],
+            "absent_symptoms": ["sweating", "breathlessness"],
+            "top_k": 5,
+        },
+    )
+    assert resp_neg.status_code == 200
+    ha_prob = next(
+        (p["probability"] for p in resp_neg.json()["predictions"] if p["disease"] == "Heart attack"),
+        0.0,
+    )
+    assert ha_prob < 0.02
+
+    # Adding a cold symptom cleanly resolves to Common Cold
+    resp_cold = client.post(
+        "/predict",
+        json={"symptoms": ["chest_pain", "runny_nose"], "top_k": 3},
+    )
+    assert resp_cold.status_code == 200
+    assert resp_cold.json()["predictions"][0]["disease"] == "Common Cold"
+
+
+def test_suggest_followups_endpoint_pre_triage_and_validation() -> None:
+    from backend.ml.symptom_aliases import SYMPTOM_DESCRIPTIONS
+
+    client = TestClient(create_app())
+
+    # Every trained symptom key has a dedicated plain-language 1-line description
+    all_syms = [s["key"] for s in client.get("/symptoms").json()["symptoms"]]
+    missing_desc = [k for k in all_syms if not SYMPTOM_DESCRIPTIONS.get(k)]
+    assert missing_desc == []
+
+    resp = client.post(
+        "/suggest-followups",
+        json={"symptoms": ["chest_pain"], "max_questions": 4},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["normalized_symptoms"] == ["chest_pain"]
+    assert 2 <= len(body["follow_up_symptoms"]) <= 4
+    first_item = body["follow_up_symptoms"][0]
+    first_sym = first_item["symptom"]
+    assert first_sym != "chest_pain"
+    assert first_item["clinical_question"].startswith("Do you also have ")
+    assert len(first_item["symptom_description"]) >= 12
+    assert first_item["differential_context"] == ""
+    assert "helps distinguish" not in first_item["symptom_description"].lower()
+
+    # Marking the first suggested symptom absent excludes it from the next round
+    resp2 = client.post(
+        "/suggest-followups",
+        json={
+            "symptoms": ["chest_pain"],
+            "absent_symptoms": [first_sym],
+            "max_questions": 4,
+        },
+    )
+    assert resp2.status_code == 200
+    keys2 = [f["symptom"] for f in resp2.json()["follow_up_symptoms"]]
+    assert first_sym not in keys2
+
+    # Validation errors
+    assert client.post("/suggest-followups", json={"symptoms": []}).status_code == 422
+    assert (
+        client.post("/suggest-followups", json={"symptoms": ["laser_eyes"]}).status_code
+        == 400
+    )
 
 

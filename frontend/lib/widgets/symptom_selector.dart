@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -37,6 +39,7 @@ class SymptomSelector extends StatefulWidget {
   )? onTranscribeAudio;
   final VoidCallback onClearAll;
   final VoidCallback onSubmit;
+  final bool hideInlineSubmit;
 
   const SymptomSelector({
     super.key,
@@ -56,6 +59,7 @@ class SymptomSelector extends StatefulWidget {
     this.onTranscribeAudio,
     required this.onClearAll,
     required this.onSubmit,
+    this.hideInlineSubmit = false,
   });
 
   @override
@@ -136,6 +140,8 @@ class _SymptomSelectorState extends State<SymptomSelector> {
   bool _autoAssessAfterVoice = false;
   String? _voiceStatusMessage;
   _VoiceEngineChoice _voiceChoice = _VoiceEngineChoice.liveBrowser;
+  Timer? _recordTimer;
+  int _recordSeconds = 0;
 
   @override
   void initState() {
@@ -147,11 +153,35 @@ class _SymptomSelectorState extends State<SymptomSelector> {
 
   @override
   void dispose() {
+    _recordTimer?.cancel();
     _voice.dispose();
     _searchController.dispose();
     _bulkController.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  void _startRecordTimer() {
+    _recordTimer?.cancel();
+    _recordSeconds = 0;
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_isVoiceListening) {
+        _recordTimer?.cancel();
+        return;
+      }
+      setState(() => _recordSeconds++);
+    });
+  }
+
+  void _stopRecordTimer() {
+    _recordTimer?.cancel();
+    _recordTimer = null;
+  }
+
+  String _formatElapsed(int seconds) {
+    final m = seconds ~/ 60;
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   String _formatSpokenSentence(String raw) {
@@ -219,13 +249,16 @@ class _SymptomSelectorState extends State<SymptomSelector> {
         },
       );
     } else {
+      HapticFeedback.mediumImpact();
       setState(() {
         _isVoiceListening = true;
         _voiceStatusMessage =
-            'Recording voice... Click Stop & Parse when done.';
+            'Recording... Describe all symptoms naturally, then tap Stop & Extract.';
       });
+      _startRecordTimer();
       await _voice.startAudioRecording(
         onError: (err) {
+          _stopRecordTimer();
           if (!mounted) return;
           setState(() {
             _isVoiceListening = false;
@@ -237,6 +270,8 @@ class _SymptomSelectorState extends State<SymptomSelector> {
   }
 
   Future<void> _stopVoiceDictation() async {
+    _stopRecordTimer();
+    HapticFeedback.lightImpact();
     if (_voiceChoice == _VoiceEngineChoice.liveBrowser) {
       await _voice.stopLiveSpeech();
       if (mounted) {
@@ -247,13 +282,13 @@ class _SymptomSelectorState extends State<SymptomSelector> {
 
     setState(() {
       _isVoiceListening = false;
-      _voiceStatusMessage = 'Transcribing voice recording into a sentence...';
+      _voiceStatusMessage = 'Transcribing voice recording into symptoms...';
     });
     final clip = await _voice.stopAudioRecording();
     if (!mounted) return;
     if (clip == null || clip.bytes.isEmpty) {
       setState(() {
-        _voiceStatusMessage = 'No audio captured. Please try speaking again.';
+        _voiceStatusMessage = 'No audio captured. Hold/speak clearly and try again.';
       });
       return;
     }
@@ -273,7 +308,7 @@ class _SymptomSelectorState extends State<SymptomSelector> {
     if (result == null || result.transcript.trim().isEmpty) {
       setState(() {
         _voiceStatusMessage =
-            'Could not transcribe speech. Check mic audio or try Live Voice.';
+            'Could not hear clear speech. Please try recording again.';
       });
       return;
     }
@@ -281,11 +316,12 @@ class _SymptomSelectorState extends State<SymptomSelector> {
     final sentence = _formatSpokenSentence(result.transcript);
     setState(() {
       _bulkController.text = sentence;
-      _voiceStatusMessage = result.note.isNotEmpty
-          ? result.note
-          : 'Transcribed sentence cleanly — extracting symptoms...';
+      _voiceStatusMessage = 'Voice captured — extracting all symptoms...';
     });
     await widget.onBulkExtract(sentence, _autoAssessAfterVoice);
+    if (mounted) {
+      setState(() => _voiceStatusMessage = null);
+    }
   }
 
   List<SymptomItem> _visibleSymptoms() {
@@ -423,184 +459,300 @@ class _SymptomSelectorState extends State<SymptomSelector> {
       },
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+          padding: EdgeInsets.all(
+            MediaQuery.sizeOf(context).width < 600 ? 14 : 20,
+          ),
+          child: Builder(
+            builder: (context) {
+              final isCompact = MediaQuery.sizeOf(context).width < 600;
+              final hasVoice =
+                  _voice.supportsLiveSpeech || _voice.supportsAudioRecording;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    width: 4,
-                    height: 18,
-                    decoration: BoxDecoration(
-                      color: colors.primary,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Patient Symptoms',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (availablePresets.isNotEmpty)
-                    PopupMenuButton<_ClinicalPreset>(
-                      tooltip: 'Load clinical demo case',
-                      onSelected: (preset) => widget.onApplyPreset(preset.keys),
-                      itemBuilder: (ctx) => availablePresets
-                          .map(
-                            (preset) => PopupMenuItem<_ClinicalPreset>(
-                              value: preset,
-                              child: Text(preset.title),
-                            ),
-                          )
-                          .toList(),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
+                  Row(
+                    children: [
+                      Container(
+                        width: 4,
+                        height: 18,
                         decoration: BoxDecoration(
-                          color: colors.primaryContainer.withValues(alpha: 0.65),
-                          borderRadius: BorderRadius.circular(8),
+                          color: colors.primary,
+                          borderRadius: BorderRadius.circular(4),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.bolt_rounded,
-                                size: 15, color: colors.primary),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Presets',
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: colors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Patient Symptoms',
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (availablePresets.isNotEmpty)
+                        PopupMenuButton<_ClinicalPreset>(
+                          tooltip: 'Load clinical demo case',
+                          onSelected: (preset) =>
+                              widget.onApplyPreset(preset.keys),
+                          itemBuilder: (ctx) => availablePresets
+                              .map(
+                                (preset) => PopupMenuItem<_ClinicalPreset>(
+                                  value: preset,
+                                  child: Text(preset.title),
+                                ),
+                              )
+                              .toList(),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: colors.primaryContainer
+                                  .withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.bolt_rounded,
+                                    size: 15, color: colors.primary),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Presets',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: colors.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (!isCompact) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          '${widget.allSymptoms.length} indexed',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  SizedBox(height: isCompact ? 10 : 14),
+                  TextField(
+                    controller: _searchController,
+                    focusNode: _searchFocus,
+                    textInputAction: TextInputAction.done,
+                    onChanged: (value) => setState(() => _query = value),
+                    onSubmitted: (_) => _selectTopMatchOnEnter(visible),
+                    decoration: InputDecoration(
+                      hintText: isCompact
+                          ? 'Search symptoms or terms...'
+                          : 'Search symptoms or terms (Enter adds top match, Ctrl+Enter runs)',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      suffixIcon: _query.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Clear search (Esc)',
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _query = '');
+                              },
+                            )
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  // Voice Dictation + Note Extractor Action Strip
+                  if (isCompact && !hasVoice)
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          setState(() => _showBulkPaste = !_showBulkPaste),
+                      icon: Icon(
+                        _showBulkPaste
+                            ? Icons.expand_less_rounded
+                            : Icons.auto_awesome_outlined,
+                        size: 17,
+                        color: colors.primary,
+                      ),
+                      label: Text(
+                        _showBulkPaste
+                            ? 'Hide AI note extractor'
+                            : 'Describe or paste symptoms (AI Note)',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(40),
+                      ),
+                    )
+                  else if (isCompact && !_voice.supportsLiveSpeech)
+                    // Native Android: clean full-width Record Voice + AI Note row
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            onPressed:
+                                (widget.isTranscribing || widget.isParsing)
+                                    ? null
+                                    : _toggleVoiceDictation,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _isVoiceListening
+                                  ? colors.errorContainer
+                                  : colors.primaryContainer,
+                              foregroundColor: _isVoiceListening
+                                  ? colors.error
+                                  : colors.onPrimaryContainer,
+                              minimumSize: const Size.fromHeight(42),
+                            ),
+                            icon: widget.isTranscribing
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  )
+                                : Icon(
+                                    _isVoiceListening
+                                        ? Icons.stop_circle_rounded
+                                        : Icons.mic_rounded,
+                                    size: 18,
+                                  ),
+                            label: Text(
+                              widget.isTranscribing
+                                  ? 'Extracting voice...'
+                                  : (_isVoiceListening
+                                      ? 'Stop & Extract (${_formatElapsed(_recordSeconds)})'
+                                      : 'Record Symptoms'),
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${widget.allSymptoms.length} indexed',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _searchController,
-                focusNode: _searchFocus,
-                textInputAction: TextInputAction.done,
-                onChanged: (value) => setState(() => _query = value),
-                onSubmitted: (_) => _selectTopMatchOnEnter(visible),
-                decoration: InputDecoration(
-                  hintText:
-                      'Search symptoms or terms (Enter adds top match, Ctrl+Enter runs)',
-                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                  suffixIcon: _query.isNotEmpty
-                      ? IconButton(
-                          tooltip: 'Clear search (Esc)',
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() => _query = '');
-                          },
-                        )
-                      : null,
-                ),
-              ),
-              const SizedBox(height: 10),
-              // Voice Dictation + Note Extractor Action Strip
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FilledButton.tonalIcon(
-                    onPressed: (widget.isTranscribing || widget.isParsing)
-                        ? null
-                        : _toggleVoiceDictation,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _isVoiceListening
-                          ? colors.errorContainer
-                          : colors.primaryContainer,
-                      foregroundColor: _isVoiceListening
-                          ? colors.error
-                          : colors.onPrimaryContainer,
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                    ),
-                    icon: widget.isTranscribing
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(
-                            _isVoiceListening
-                                ? Icons.stop_circle_outlined
-                                : Icons.mic_none_rounded,
-                            size: 17,
                           ),
-                    label: Text(
-                      widget.isTranscribing
-                          ? 'Transcribing...'
-                          : (_isVoiceListening
-                              ? 'Stop & Parse'
-                              : 'Voice Input'),
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              setState(() => _showBulkPaste = !_showBulkPaste),
+                          icon: Icon(
+                            _showBulkPaste
+                                ? Icons.expand_less_rounded
+                                : Icons.edit_note_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            _showBulkPaste ? 'Hide' : 'AI Note',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 42),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: (widget.isTranscribing || widget.isParsing)
+                              ? null
+                              : _toggleVoiceDictation,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _isVoiceListening
+                                ? colors.errorContainer
+                                : colors.primaryContainer,
+                            foregroundColor: _isVoiceListening
+                                ? colors.error
+                                : colors.onPrimaryContainer,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
+                          ),
+                          icon: widget.isTranscribing
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2),
+                                )
+                              : Icon(
+                                  _isVoiceListening
+                                      ? Icons.stop_circle_outlined
+                                      : Icons.mic_none_rounded,
+                                  size: 17,
+                                ),
+                          label: Text(
+                            widget.isTranscribing
+                                ? 'Transcribing...'
+                                : (_isVoiceListening
+                                    ? 'Stop & Parse'
+                                    : 'Voice Input'),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Live Voice',
+                              style: TextStyle(fontSize: 11.5)),
+                          selected:
+                              _voiceChoice == _VoiceEngineChoice.liveBrowser,
+                          showCheckmark: false,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: _isVoiceListening
+                              ? null
+                              : (_) => setState(() {
+                                    _voiceChoice =
+                                        _VoiceEngineChoice.liveBrowser;
+                                  }),
+                        ),
+                        ChoiceChip(
+                          label: const Text(
+                            'Offline Voice',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          selected:
+                              _voiceChoice == _VoiceEngineChoice.backendWhisper,
+                          showCheckmark: false,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: _isVoiceListening
+                              ? null
+                              : (_) => setState(() {
+                                    _voiceChoice =
+                                        _VoiceEngineChoice.backendWhisper;
+                                  }),
+                        ),
+                        TextButton.icon(
+                          onPressed: () =>
+                              setState(() => _showBulkPaste = !_showBulkPaste),
+                          icon: Icon(
+                            _showBulkPaste
+                                ? Icons.expand_less_rounded
+                                : Icons.auto_awesome_outlined,
+                            size: 16,
+                          ),
+                          label: Text(
+                            _showBulkPaste
+                                ? 'Hide note'
+                                : 'Paste note / bulk list',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Live Voice',
-                        style: TextStyle(fontSize: 11.5)),
-                    selected: _voiceChoice == _VoiceEngineChoice.liveBrowser,
-                    showCheckmark: false,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: _isVoiceListening
-                        ? null
-                        : (_) => setState(() {
-                              _voiceChoice = _VoiceEngineChoice.liveBrowser;
-                            }),
-                  ),
-                  ChoiceChip(
-                    label: const Text(
-                      'Offline Voice',
-                      style: TextStyle(fontSize: 11.5),
-                    ),
-                    selected: _voiceChoice == _VoiceEngineChoice.backendWhisper,
-                    showCheckmark: false,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: _isVoiceListening
-                        ? null
-                        : (_) => setState(() {
-                              _voiceChoice = _VoiceEngineChoice.backendWhisper;
-                            }),
-                  ),
-                  TextButton.icon(
-                    onPressed: () =>
-                        setState(() => _showBulkPaste = !_showBulkPaste),
-                    icon: Icon(
-                      _showBulkPaste
-                          ? Icons.expand_less_rounded
-                          : Icons.auto_awesome_outlined,
-                      size: 16,
-                    ),
-                    label: Text(
-                      _showBulkPaste ? 'Hide note' : 'Paste note / bulk list',
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ),
-                ],
-              ),
               AnimatedSize(
                 duration: const Duration(milliseconds: 240),
                 curve: Curves.easeOutCubic,
@@ -771,46 +923,72 @@ class _SymptomSelectorState extends State<SymptomSelector> {
                       )
                     : const SizedBox.shrink(),
               ),
-              FilledButton.icon(
-                onPressed: widget.canSubmit && !widget.isLoading
-                    ? widget.onSubmit
-                    : null,
-                icon: widget.isLoading
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: colors.onPrimary,
-                        ),
-                      )
-                    : const Icon(Icons.medical_services_outlined, size: 18),
-                label: Text(
-                  widget.isLoading ? 'Evaluating...' : 'Assess Triage',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+              if (!widget.hideInlineSubmit) ...[
+                FilledButton.icon(
+                  onPressed: widget.canSubmit && !widget.isLoading
+                      ? widget.onSubmit
+                      : null,
+                  icon: widget.isLoading
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colors.onPrimary,
+                          ),
+                        )
+                      : const Icon(Icons.medical_services_outlined, size: 18),
+                  label: Text(
+                    widget.isLoading ? 'Evaluating...' : 'Assess Triage',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                  ),
                 ),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                ),
-              ),
-              const Divider(height: 24),
+                const Divider(height: 24),
+              ] else
+                const Divider(height: 18),
               if (_query.trim().isEmpty) ...[
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: _filterTabs.map((tab) {
-                    final isCurrent = _activeFilter == tab;
-                    return ChoiceChip(
-                      label: Text(
-                        tab,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      selected: isCurrent,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => setState(() => _activeFilter = tab),
-                    );
-                  }).toList(),
-                ),
+                if (isCompact)
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: _filterTabs.map((tab) {
+                        final isCurrent = _activeFilter == tab;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(
+                              tab,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            selected: isCurrent,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) =>
+                                setState(() => _activeFilter = tab),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _filterTabs.map((tab) {
+                      final isCurrent = _activeFilter == tab;
+                      return ChoiceChip(
+                        label: Text(
+                          tab,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        selected: isCurrent,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setState(() => _activeFilter = tab),
+                      );
+                    }).toList(),
+                  ),
                 const SizedBox(height: 10),
               ],
               Row(
@@ -840,19 +1018,27 @@ class _SymptomSelectorState extends State<SymptomSelector> {
                 )
               else
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: isCompact ? 6 : 8,
+                  runSpacing: isCompact ? 6 : 8,
                   children: visible
                       .map(
                         (item) => ActionChip(
-                          avatar: const Icon(Icons.add_rounded, size: 16),
-                          label: Text(_chipLabel(item)),
+                          avatar: const Icon(Icons.add_rounded, size: 15),
+                          label: Text(
+                            _chipLabel(item),
+                            style: TextStyle(fontSize: isCompact ? 12.5 : 13.5),
+                          ),
+                          visualDensity: isCompact
+                              ? VisualDensity.compact
+                              : VisualDensity.standard,
                           onPressed: () => widget.onToggleSymptom(item.key),
                         ),
                       )
                       .toList(),
                 ),
             ],
+          );
+            },
           ),
         ),
       ),

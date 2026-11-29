@@ -197,16 +197,18 @@ class _ClinicalContextPanelState extends State<ClinicalContextPanel> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
+    final isCompact = MediaQuery.sizeOf(context).width < 600;
     final newsPreview = widget.value.vitals.computeNews2Preview();
     final activeCount = widget.value.activeSectionCount;
     final newsColor = _newsTierColor(newsPreview.tier, isDark);
 
-    final tabs = <(String, IconData, bool)>[
-      ('Vitals & NEWS2', Icons.monitor_heart_outlined, widget.value.vitals.hasAny),
-      ('Demographics', Icons.person_outline, widget.value.demographics.hasClinicalData),
-      ('Chronology', Icons.schedule_outlined, widget.value.chronology.hasCustomData),
+    final tabs = <(String, String, IconData, bool)>[
+      ('Vitals & NEWS2', 'Vitals', Icons.monitor_heart_outlined, widget.value.vitals.hasAny),
+      ('Demographics', 'Demographics', Icons.person_outline, widget.value.demographics.hasClinicalData),
+      ('Chronology', 'Chronology', Icons.schedule_outlined, widget.value.chronology.hasCustomData),
       (
         'Allergies & Safety',
+        'Safety',
         Icons.shield_outlined,
         widget.value.allergies.isNotEmpty || widget.value.contraindications.isNotEmpty,
       ),
@@ -216,93 +218,152 @@ class _ClinicalContextPanelState extends State<ClinicalContextPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+          if (isCompact)
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                child: Row(
                   children: [
                     Icon(Icons.tune_rounded, size: 18, color: colors.primary),
-                    Text(
-                      'Bedside Clinical Context',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (newsPreview.hasVitals)
-                      AnimatedCountPill(
-                        text: 'NEWS2: ${newsPreview.score} (${newsPreview.tier})',
-                        backgroundColor: newsColor.withValues(alpha: 0.16),
-                        foregroundColor: newsColor,
-                        borderColor: newsColor.withValues(alpha: 0.45),
-                      ),
-                    if (activeCount > 0)
-                      AnimatedCountPill(
-                        text: '$activeCount active',
-                        backgroundColor: colors.primaryContainer,
-                        foregroundColor: colors.onPrimaryContainer,
-                      ),
-                  ],
-                ),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (var i = 0; i < tabs.length; i++)
-                      ChoiceChip(
-                        avatar: Icon(
-                          tabs[i].$2,
-                          size: 15,
-                          color: (_expanded && _activeTab == i)
-                              ? colors.primary
-                              : (tabs[i].$3
-                                  ? colors.secondary
-                                  : colors.onSurfaceVariant),
-                        ),
-                        label: Text(
-                          tabs[i].$1,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            'Bedside Context',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        ),
-                        selected: _expanded && _activeTab == i,
-                        showCheckmark: false,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) {
-                          setState(() {
-                            if (_expanded && _activeTab == i) {
-                              _expanded = false;
-                            } else {
-                              _activeTab = i;
-                              _expanded = true;
-                            }
-                          });
-                        },
+                          if (newsPreview.hasVitals)
+                            AnimatedCountPill(
+                              text: 'NEWS2 ${newsPreview.score}',
+                              backgroundColor: newsColor.withValues(alpha: 0.16),
+                              foregroundColor: newsColor,
+                              borderColor: newsColor.withValues(alpha: 0.45),
+                            )
+                          else if (activeCount > 0)
+                            AnimatedCountPill(
+                              text: '$activeCount active',
+                              backgroundColor: colors.primaryContainer,
+                              foregroundColor: colors.onPrimaryContainer,
+                            )
+                          else
+                            Text(
+                              'Vitals, Age, Allergies',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                        ],
                       ),
-                    IconButton(
-                      tooltip: _expanded ? 'Collapse parameters' : 'Expand parameters',
-                      visualDensity: VisualDensity.compact,
-                      icon: AnimatedRotation(
-                        turns: _expanded ? 0.5 : 0.0,
-                        duration: const Duration(milliseconds: 220),
-                        child: const Icon(Icons.keyboard_arrow_down_rounded),
+                    ),
+                    AnimatedRotation(
+                      turns: _expanded ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 220),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: colors.onSurfaceVariant,
                       ),
-                      onPressed: () => setState(() => _expanded = !_expanded),
                     ),
                   ],
                 ),
-              ],
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Icon(Icons.tune_rounded, size: 18, color: colors.primary),
+                      Text(
+                        'Bedside Clinical Context',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (newsPreview.hasVitals)
+                        AnimatedCountPill(
+                          text: 'NEWS2: ${newsPreview.score} (${newsPreview.tier})',
+                          backgroundColor: newsColor.withValues(alpha: 0.16),
+                          foregroundColor: newsColor,
+                          borderColor: newsColor.withValues(alpha: 0.45),
+                        ),
+                      if (activeCount > 0)
+                        AnimatedCountPill(
+                          text: '$activeCount active',
+                          backgroundColor: colors.primaryContainer,
+                          foregroundColor: colors.onPrimaryContainer,
+                        ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (var i = 0; i < tabs.length; i++)
+                        ChoiceChip(
+                          avatar: Icon(
+                            tabs[i].$3,
+                            size: 15,
+                            color: (_expanded && _activeTab == i)
+                                ? colors.primary
+                                : (tabs[i].$4
+                                    ? colors.secondary
+                                    : colors.onSurfaceVariant),
+                          ),
+                          label: Text(
+                            tabs[i].$1,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          selected: _expanded && _activeTab == i,
+                          showCheckmark: false,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) {
+                            setState(() {
+                              if (_expanded && _activeTab == i) {
+                                _expanded = false;
+                              } else {
+                                _activeTab = i;
+                                _expanded = true;
+                              }
+                            });
+                          },
+                        ),
+                      IconButton(
+                        tooltip: _expanded ? 'Collapse parameters' : 'Expand parameters',
+                        visualDensity: VisualDensity.compact,
+                        icon: AnimatedRotation(
+                          turns: _expanded ? 0.5 : 0.0,
+                          duration: const Duration(milliseconds: 220),
+                          child: const Icon(Icons.keyboard_arrow_down_rounded),
+                        ),
+                        onPressed: () => setState(() => _expanded = !_expanded),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
           AnimatedSize(
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOutCubic,
@@ -312,8 +373,44 @@ class _ClinicalContextPanelState extends State<ClinicalContextPanel> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const Divider(height: 1),
+                      if (isCompact)
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                          child: Row(
+                            children: [
+                              for (var i = 0; i < tabs.length; i++)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ChoiceChip(
+                                    avatar: Icon(
+                                      tabs[i].$3,
+                                      size: 15,
+                                      color: _activeTab == i
+                                          ? colors.primary
+                                          : (tabs[i].$4
+                                              ? colors.secondary
+                                              : colors.onSurfaceVariant),
+                                    ),
+                                    label: Text(
+                                      tabs[i].$2,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    selected: _activeTab == i,
+                                    showCheckmark: false,
+                                    visualDensity: VisualDensity.compact,
+                                    onSelected: (_) =>
+                                        setState(() => _activeTab = i),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       Padding(
-                        padding: const EdgeInsets.all(16),
+                        padding: EdgeInsets.all(isCompact ? 12 : 16),
                         child: AnimatedSwitcher(
                           duration: const Duration(milliseconds: 200),
                           switchInCurve: Curves.easeOutCubic,
@@ -367,86 +464,94 @@ class _ClinicalContextPanelState extends State<ClinicalContextPanel> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
-    Widget numField(
-      String label,
-      String hint,
-      TextEditingController ctrl, {
-      String? suffix,
-    }) {
-      return SizedBox(
-        width: 155,
-        child: TextField(
-          controller: ctrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          onChanged: (_) => _emitVitals(),
-          decoration: InputDecoration(
-            labelText: label,
-            hintText: hint,
-            suffixText: suffix,
-            isDense: true,
-          ),
-        ),
-      );
-    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final fieldWidth = constraints.maxWidth < 480
+            ? ((constraints.maxWidth - 10) / 2).clamp(120.0, 220.0)
+            : 155.0;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            numField('Heart Rate', 'e.g. 82', _hrCtrl, suffix: 'bpm'),
-            numField('Systolic BP', 'e.g. 120', _bpSysCtrl, suffix: 'mmHg'),
-            numField('Diastolic BP', 'e.g. 80', _bpDiaCtrl, suffix: 'mmHg'),
-            numField('SpO2', 'e.g. 98', _spo2Ctrl, suffix: '%'),
-            numField('Temp', 'e.g. 37.0', _tempCtrl, suffix: '°C'),
-            numField('Resp Rate', 'e.g. 16', _rrCtrl, suffix: '/min'),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: newsPreview.hasVitals
-                      ? newsColor.withValues(alpha: 0.12)
-                      : colors.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: newsPreview.hasVitals
-                        ? newsColor.withValues(alpha: 0.4)
-                        : colors.outlineVariant,
-                  ),
-                ),
-                child: Text(
-                  newsPreview.hasVitals
-                      ? 'NEWS2 Score ${newsPreview.score} • ${newsPreview.riskLevel}'
-                          '${newsPreview.alerts.isNotEmpty ? ' — ${newsPreview.alerts.join(', ')}' : ''}'
-                      : 'Enter bedside vitals to compute continuous NEWS2 early-warning risk & FOL shock escalation.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: newsPreview.hasVitals
-                        ? newsColor
-                        : colors.onSurfaceVariant,
-                    fontWeight:
-                        newsPreview.hasVitals ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                ),
+        Widget numField(
+          String label,
+          String hint,
+          TextEditingController ctrl, {
+          String? suffix,
+        }) {
+          return SizedBox(
+            width: fieldWidth,
+            child: TextField(
+              controller: ctrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => _emitVitals(),
+              decoration: InputDecoration(
+                labelText: label,
+                hintText: hint,
+                suffixText: suffix,
+                isDense: true,
               ),
             ),
-            if (newsPreview.hasVitals) ...[
-              const SizedBox(width: 8),
-              TextButton.icon(
-                onPressed: _clearVitals,
-                icon: const Icon(Icons.clear_rounded, size: 16),
-                label: const Text('Clear'),
-              ),
-            ],
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                numField('Heart Rate', 'e.g. 82', _hrCtrl, suffix: 'bpm'),
+                numField('Systolic BP', 'e.g. 120', _bpSysCtrl, suffix: 'mmHg'),
+                numField('Diastolic BP', 'e.g. 80', _bpDiaCtrl, suffix: 'mmHg'),
+                numField('SpO2', 'e.g. 98', _spo2Ctrl, suffix: '%'),
+                numField('Temp', 'e.g. 37.0', _tempCtrl, suffix: '°C'),
+                numField('Resp Rate', 'e.g. 16', _rrCtrl, suffix: '/min'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: newsPreview.hasVitals
+                          ? newsColor.withValues(alpha: 0.12)
+                          : colors.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: newsPreview.hasVitals
+                            ? newsColor.withValues(alpha: 0.4)
+                            : colors.outlineVariant,
+                      ),
+                    ),
+                    child: Text(
+                      newsPreview.hasVitals
+                          ? 'NEWS2 Score ${newsPreview.score} • ${newsPreview.riskLevel}'
+                              '${newsPreview.alerts.isNotEmpty ? ' — ${newsPreview.alerts.join(', ')}' : ''}'
+                          : 'Enter bedside vitals to compute continuous NEWS2 early-warning risk & FOL shock escalation.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: newsPreview.hasVitals
+                            ? newsColor
+                            : colors.onSurfaceVariant,
+                        fontWeight:
+                            newsPreview.hasVitals ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ),
+                if (newsPreview.hasVitals) ...[
+                  const SizedBox(width: 8),
+                  TextButton.icon(
+                    onPressed: _clearVitals,
+                    icon: const Icon(Icons.clear_rounded, size: 16),
+                    label: const Text('Clear'),
+                  ),
+                ],
+              ],
+            ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 

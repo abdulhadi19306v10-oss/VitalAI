@@ -449,11 +449,8 @@ void main() {
     expect(savedLength, 7);
     expect(find.text('Saved vitalai_consultation_note.docx'), findsOneWidget);
 
-    // Model Audit dialog loads metrics
-    await tester.tap(find.byIcon(Icons.analytics_outlined));
-    await tester.pumpAndSettle();
-    expect(find.text('Model Audit & Evaluation Summary'), findsOneWidget);
-    expect(find.textContaining('PASS_LOW_MISTAKE_NO_OVERFIT'), findsOneWidget);
+    // Model Audit icon is removed from the clinical header
+    expect(find.byIcon(Icons.analytics_outlined), findsNothing);
   });
 
   testWidgets('Dark theme is default (zero purple), toggles to light, and bulk parser works',
@@ -671,6 +668,57 @@ void main() {
 
     expect(lastPredictReq?['symptoms'], contains('chest_pain'));
     expect(lastPredictReq?['absent_symptoms'], contains('cough'));
+    expect(find.text('CRITICAL URGENCY'), findsOneWidget);
+  });
+
+  testWidgets('Phone viewport (390x844) supports real PageView swipe navigation with zero overflow',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final client = VitalApiClient(httpClient: _buildMockHttp());
+    await tester.pumpWidget(VitalAiApp(apiClient: client));
+    await tester.pumpAndSettle();
+
+    // Compact mobile AppBar (no Model Audit) + collapsed Bedside Context + bottom NavigationBar
+    expect(find.text('VitalAI'), findsOneWidget);
+    expect(find.byIcon(Icons.analytics_outlined), findsNothing);
+    expect(find.text('Bedside Context'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(PageView), findsOneWidget);
+    // Dead voice buttons are hidden on compact native mobile; clean AI note CTA shown
+    expect(find.text('Live Voice'), findsNothing);
+    expect(find.text('Describe or paste symptoms (AI Note)'), findsOneWidget);
+
+    // Select a symptom -> sticky bottom Assess Triage + Q&A buttons + swipe hint appear
+    await tester.ensureVisible(find.text('Chest Pain'));
+    await tester.tap(find.text('Chest Pain'));
+    await tester.pumpAndSettle();
+    expect(find.text('Assess Triage (1)'), findsOneWidget);
+    expect(find.text('Q&A (2)'), findsOneWidget);
+    expect(find.textContaining('swipe left or tap Q&A'), findsOneWidget);
+
+    // Real horizontal swipe left transitions smoothly to Page 1 (Triage & Q&A)
+    await tester.drag(find.byType(PageView), const Offset(-320, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Quick Follow-Up Questions'), findsOneWidget);
+    expect(find.text('Do you also have cough?'), findsOneWidget);
+
+    // Real horizontal swipe right returns smoothly to Page 0 (Symptoms)
+    await tester.drag(find.byType(PageView), const Offset(320, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Patient Symptoms'), findsOneWidget);
+
+    // Swipe left back to Q&A and run triage -> Urgency banner renders cleanly with zero overflow
+    await tester.drag(find.byType(PageView), const Offset(-320, 0));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Assess Triage Now'));
+    await tester.tap(find.text('Assess Triage Now'));
+    await tester.pumpAndSettle();
     expect(find.text('CRITICAL URGENCY'), findsOneWidget);
   });
 

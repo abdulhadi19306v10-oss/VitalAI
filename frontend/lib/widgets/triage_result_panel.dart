@@ -126,6 +126,7 @@ class TriageResultPanel extends StatelessWidget {
             .map((k) => symptomDisplayByKey[k] ?? k)
             .toList();
         return Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _FollowUpQuestionsCard(
@@ -184,7 +185,7 @@ class TriageResultPanel extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Select a symptom on the left or speak via Voice Input — guided follow-up questions will appear here automatically.',
+                'Select a symptom or record your voice — guided follow-up questions will appear here automatically.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colors.onSurfaceVariant,
@@ -196,6 +197,7 @@ class TriageResultPanel extends StatelessWidget {
       );
     }
 
+    final isCompact = MediaQuery.sizeOf(context).width < 600;
     final triage = data.triage;
     final palette = _paletteFor(triage.urgency, isDark: isDark);
     final top = data.predictions.isNotEmpty ? data.predictions.first : null;
@@ -214,6 +216,7 @@ class TriageResultPanel extends StatelessWidget {
 
     return Column(
       key: animKey,
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // 1. Glanceable Urgency, Referral & Clinical Export Toolbar
@@ -226,48 +229,54 @@ class TriageResultPanel extends StatelessWidget {
             ),
             color: palette.background,
             child: Padding(
-              padding: const EdgeInsets.all(20),
+              padding: EdgeInsets.all(isCompact ? 14 : 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.badge,
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(palette.icon, color: Colors.white, size: 16),
-                            const SizedBox(width: 6),
-                            Text(
-                              '${triage.urgency.toUpperCase()} URGENCY',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12,
-                                letterSpacing: 0.5,
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.badge,
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(palette.icon, color: Colors.white, size: 16),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${triage.urgency.toUpperCase()} URGENCY',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12,
+                                  letterSpacing: 0.5,
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Spacer(),
-                      if (top != null)
-                        Text(
-                          '${(top.probability * 100).toStringAsFixed(1)}% match',
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: palette.accentText,
-                            fontWeight: FontWeight.w800,
+                            ],
                           ),
                         ),
-                    ],
+                        if (top != null)
+                          Text(
+                            '${(top.probability * 100).toStringAsFixed(1)}% match',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: palette.accentText,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 14),
                   if (top != null)
@@ -375,26 +384,35 @@ class TriageResultPanel extends StatelessWidget {
                                   child: CircularProgressIndicator(strokeWidth: 2),
                                 )
                               : const Icon(Icons.bookmark_add_outlined, size: 16),
-                          label: const Text('Save History'),
+                          label: Text(isCompact ? 'Save' : 'Save History'),
                           style: OutlinedButton.styleFrom(
                             backgroundColor: colors.surface,
+                            visualDensity: isCompact
+                                ? VisualDensity.compact
+                                : VisualDensity.standard,
                           ),
                         ),
                       OutlinedButton.icon(
                         onPressed: () => onCopySummary(data),
                         icon: const Icon(Icons.copy_outlined, size: 16),
-                        label: const Text('Copy Note'),
+                        label: Text(isCompact ? 'Copy' : 'Copy Note'),
                         style: OutlinedButton.styleFrom(
                           backgroundColor: colors.surface,
+                          visualDensity: isCompact
+                              ? VisualDensity.compact
+                              : VisualDensity.standard,
                         ),
                       ),
                       if (onPrintReport != null)
                         OutlinedButton.icon(
                           onPressed: () => onPrintReport!(data),
                           icon: const Icon(Icons.print_outlined, size: 16),
-                          label: const Text('Print Report'),
+                          label: Text(isCompact ? 'Print' : 'Print Report'),
                           style: OutlinedButton.styleFrom(
                             backgroundColor: colors.surface,
+                            visualDensity: isCompact
+                                ? VisualDensity.compact
+                                : VisualDensity.standard,
                           ),
                         ),
                       FilledButton.tonalIcon(
@@ -409,7 +427,14 @@ class TriageResultPanel extends StatelessWidget {
                         label: Text(
                           isExporting
                               ? 'Exporting...'
-                              : 'Download Word (.docx)',
+                              : (isCompact
+                                  ? 'Word (.docx)'
+                                  : 'Download Word (.docx)'),
+                        ),
+                        style: FilledButton.styleFrom(
+                          visualDensity: isCompact
+                              ? VisualDensity.compact
+                              : VisualDensity.standard,
                         ),
                       ),
                     ],
@@ -466,7 +491,7 @@ class TriageResultPanel extends StatelessWidget {
           index: revealIdx++,
           child: Card(
             child: Padding(
-              padding: const EdgeInsets.all(20),
+              padding: EdgeInsets.all(isCompact ? 14 : 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -476,7 +501,7 @@ class TriageResultPanel extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  if (data.primaryReasoning.isNotEmpty) ...[
+                  if (!isCompact && data.primaryReasoning.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     Text(
                       data.primaryReasoning,
@@ -485,7 +510,7 @@ class TriageResultPanel extends StatelessWidget {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 14),
+                  SizedBox(height: isCompact ? 10 : 14),
                   ...data.predictions.map((cand) {
                     final pct = (cand.probability * 100).clamp(0.0, 100.0);
                     return Container(
@@ -957,7 +982,10 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final defaultLimit = widget.needsNarrowing ? 4 : 2;
+    final isCompact = MediaQuery.sizeOf(context).width < 600;
+    final defaultLimit = (isCompact && widget.badgeLabel == null)
+        ? 2
+        : (widget.needsNarrowing ? 4 : 2);
     final visible = _showAll
         ? widget.followUps.take(5).toList()
         : widget.followUps.take(defaultLimit).toList();
@@ -1057,47 +1085,13 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
             ),
             if (visible.isNotEmpty) ...[
               const SizedBox(height: 10),
-              ...visible.map((f) {
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 7),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: colors.outlineVariant),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Do you also have ${f.displayName.toLowerCase()}?',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13.5,
-                                color: colors.onSurface,
-                              ),
-                            ),
-                            if (f.symptomDescription.isNotEmpty) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                f.symptomDescription,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      FilledButton.tonalIcon(
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final stackActions = constraints.maxWidth < 460;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: visible.map((f) {
+                      final yesBtn = FilledButton.tonalIcon(
                         onPressed: () => widget.onAddSymptom(f.symptom),
                         icon: Icon(Icons.check_rounded,
                             size: 16, color: colors.primary),
@@ -1111,33 +1105,99 @@ class _FollowUpQuestionsCardState extends State<_FollowUpQuestionsCard> {
                         style: FilledButton.styleFrom(
                           visualDensity: VisualDensity.compact,
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
+                              horizontal: 12, vertical: 8),
                         ),
-                      ),
-                      if (widget.onMarkAbsent != null) ...[
-                        const SizedBox(width: 6),
-                        OutlinedButton.icon(
-                          onPressed: () => widget.onMarkAbsent!(f.symptom),
-                          icon: Icon(Icons.close_rounded,
-                              size: 15, color: colors.onSurfaceVariant),
-                          label: Text(
-                            'No',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: colors.onSurfaceVariant,
+                      );
+                      final noBtn = widget.onMarkAbsent != null
+                          ? OutlinedButton.icon(
+                              onPressed: () => widget.onMarkAbsent!(f.symptom),
+                              icon: Icon(Icons.close_rounded,
+                                  size: 15, color: colors.onSurfaceVariant),
+                              label: Text(
+                                'No',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 11, vertical: 8),
+                              ),
+                            )
+                          : null;
+
+                      final textCol = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Do you also have ${f.displayName.toLowerCase()}?',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                              color: colors.onSurface,
                             ),
                           ),
-                          style: OutlinedButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 11, vertical: 6),
-                          ),
+                          if (f.symptomDescription.isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              f.symptomDescription,
+                              maxLines: stackActions ? 3 : 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: stackActions ? 11 : 8,
                         ),
-                      ],
-                    ],
-                  ),
-                );
-              }),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: colors.outlineVariant),
+                        ),
+                        child: stackActions
+                            ? Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  textCol,
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(child: yesBtn),
+                                      if (noBtn != null) ...[
+                                        const SizedBox(width: 8),
+                                        Expanded(child: noBtn),
+                                      ],
+                                    ],
+                                  ),
+                                ],
+                              )
+                            : Row(
+                                children: [
+                                  Expanded(child: textCol),
+                                  const SizedBox(width: 10),
+                                  yesBtn,
+                                  if (noBtn != null) ...[
+                                    const SizedBox(width: 6),
+                                    noBtn,
+                                  ],
+                                ],
+                              ),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
             ],
             if (widget.absentSymptoms.isNotEmpty) ...[
               const SizedBox(height: 4),

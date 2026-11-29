@@ -56,6 +56,10 @@ class _TriageScreenState extends State<TriageScreen> {
   List<FollowUpSymptom> _liveFollowUps = const [];
   bool _loadingFollowUps = false;
   int _followUpSeq = 0;
+  int _mobileTab = 0;
+  late final PageController _mobilePageController;
+  final ScrollController _mobileIntakeScroll = ScrollController();
+  final ScrollController _mobileTriageScroll = ScrollController();
   ParseSymptomsResponse? _lastParseFeedback;
   bool _loadingCatalog = true;
   bool _predicting = false;
@@ -72,7 +76,32 @@ class _TriageScreenState extends State<TriageScreen> {
   @override
   void initState() {
     super.initState();
+    _mobilePageController = PageController(initialPage: _mobileTab);
     _loadInitialCatalog();
+  }
+
+  @override
+  void dispose() {
+    _mobilePageController.dispose();
+    _mobileIntakeScroll.dispose();
+    _mobileTriageScroll.dispose();
+    super.dispose();
+  }
+
+  void _goToMobileTab(int index, {bool haptic = true}) {
+    if (haptic) HapticFeedback.selectionClick();
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (_mobileTab != index) {
+      setState(() => _mobileTab = index);
+    }
+    if (_mobilePageController.hasClients &&
+        (_mobilePageController.page?.round() ?? _mobileTab) != index) {
+      _mobilePageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   Future<void> _loadInitialCatalog() async {
@@ -147,6 +176,7 @@ class _TriageScreenState extends State<TriageScreen> {
   }
 
   void _toggleSymptom(String key) {
+    HapticFeedback.selectionClick();
     setState(() {
       if (_selectedKeys.contains(key)) {
         _selectedKeys.remove(key);
@@ -252,6 +282,7 @@ class _TriageScreenState extends State<TriageScreen> {
 
   void _clearAllWithUndo() {
     if (_selectedKeys.isEmpty && _result == null && _absentKeys.isEmpty) return;
+    HapticFeedback.lightImpact();
     final previousKeys = Set<String>.from(_selectedKeys);
     final previousAbsent = Set<String>.from(_absentKeys);
     final previousResult = _result;
@@ -262,6 +293,9 @@ class _TriageScreenState extends State<TriageScreen> {
       _result = null;
       _lastParseFeedback = null;
     });
+    if (MediaQuery.sizeOf(context).width < 600 && _mobileTab != 0) {
+      _goToMobileTab(0, haptic: false);
+    }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -288,6 +322,7 @@ class _TriageScreenState extends State<TriageScreen> {
 
   void _addFollowUpSymptom(String key) {
     if (_selectedKeys.contains(key)) return;
+    HapticFeedback.selectionClick();
     setState(() {
       _selectedKeys.add(key);
       _absentKeys.remove(key);
@@ -300,6 +335,7 @@ class _TriageScreenState extends State<TriageScreen> {
   }
 
   void _markSymptomAbsent(String key) {
+    HapticFeedback.selectionClick();
     setState(() {
       _selectedKeys.remove(key);
       _absentKeys.add(key);
@@ -326,6 +362,8 @@ class _TriageScreenState extends State<TriageScreen> {
 
   Future<void> _runPrediction() async {
     if (_selectedKeys.isEmpty) return;
+    HapticFeedback.mediumImpact();
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _predicting = true;
       _errorMessage = null;
@@ -340,6 +378,7 @@ class _TriageScreenState extends State<TriageScreen> {
         context: snapshotCtx.hasAny ? snapshotCtx : null,
       );
       if (!mounted) return;
+      final isPhone = MediaQuery.sizeOf(context).width < 600;
       setState(() {
         _result = response;
         _predicting = false;
@@ -362,19 +401,28 @@ class _TriageScreenState extends State<TriageScreen> {
           _sessionHistory.removeLast();
         }
       });
-      // On narrow/mobile screens, smoothly bring the results & follow-ups into view.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final width = MediaQuery.of(context).size.width;
-        final anchorCtx = _resultsAnchorKey.currentContext;
-        if (width < 880 && anchorCtx != null) {
-          Scrollable.ensureVisible(
-            anchorCtx,
-            duration: const Duration(milliseconds: 350),
-            curve: Curves.easeOutCubic,
-          );
-        }
-      });
+      if (isPhone) {
+        _goToMobileTab(1, haptic: false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _mobileTriageScroll.hasClients) {
+            _mobileTriageScroll.jumpTo(0);
+          }
+        });
+      } else {
+        // On mid-width screens, smoothly bring the results & follow-ups into view.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final width = MediaQuery.of(context).size.width;
+          final anchorCtx = _resultsAnchorKey.currentContext;
+          if (width < 880 && anchorCtx != null) {
+            Scrollable.ensureVisible(
+              anchorCtx,
+              duration: const Duration(milliseconds: 350),
+              curve: Curves.easeOutCubic,
+            );
+          }
+        });
+      }
     } catch (err) {
       if (!mounted) return;
       setState(() {
@@ -654,79 +702,6 @@ class _TriageScreenState extends State<TriageScreen> {
     }
   }
 
-  Future<void> _showModelAuditDialog() async {
-    try {
-      final report = await widget.apiClient.fetchMetrics();
-      if (!mounted) return;
-      final diag =
-          report['dataset_diagnostics'] as Map<String, dynamic>? ?? const {};
-      final rec =
-          report['recommended_model'] as Map<String, dynamic>? ?? const {};
-      final audit =
-          rec['overfitting_audit'] as Map<String, dynamic>? ?? const {};
-      final comparisons = (report['model_comparison'] as List? ?? const [])
-          .cast<Map<String, dynamic>>();
-
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Model Audit & Evaluation Summary'),
-          content: SizedBox(
-            width: 480,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Dataset: ${diag['n_train'] ?? 0} train rows · '
-                    '${(diag['train_dedup'] as Map?)?['unique_pairs'] ?? 0} unique patterns · '
-                    '${diag['n_features'] ?? 0} symptoms · ${diag['n_classes'] ?? 0} diseases',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 8),
-                  Text('Gate Status: ${audit['status'] ?? 'Verified'}'),
-                  const Divider(height: 20),
-                  ...comparisons.map((m) {
-                    final cv =
-                        m['cv_summary'] as Map<String, dynamic>? ?? const {};
-                    final cvAcc = ((cv['mean_val_accuracy'] as num? ?? 0) * 100)
-                        .toStringAsFixed(2);
-                    final noisyAcc =
-                        ((cv['mean_noisy_val_accuracy'] as num? ?? 0) * 100)
-                            .toStringAsFixed(2);
-                    final d20 = ((m['dropout_20_accuracy'] as num? ?? 0) * 100)
-                        .toStringAsFixed(2);
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(
-                        '${m['model_name']}: Deduplicated CV $cvAcc% · '
-                        'Noisy CV $noisyAcc% · 20% Dropout Test $d20%',
-                      ),
-                    );
-                  }),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-    } catch (err) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Unable to load model metrics: $err')),
-        );
-    }
-  }
-
   Future<void> _editSettings() async {
     final result = await showDialog<_SettingsResult>(
       context: context,
@@ -748,226 +723,550 @@ class _TriageScreenState extends State<TriageScreen> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isDark = widget.isDarkMode || theme.brightness == Brightness.dark;
+    final isPhone = MediaQuery.sizeOf(context).width < 600;
     final displayByKey = {for (final s in _symptoms) s.key: s.displayName};
 
-    return Scaffold(
-      key: _scaffoldKey,
-      endDrawer: HistoryDrawer(
-        records: _savedHistory,
-        isLoading: _loadingHistory,
-        onRefresh: _loadPersistentHistory,
-        onRestore: _restoreSavedConsultation,
-        onDelete: _deleteSavedConsultation,
-      ),
-      appBar: AppBar(
-        title: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [colors.primary, colors.secondary],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: const Icon(
-                Icons.local_hospital_rounded,
-                color: Colors.white,
-                size: 19,
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Flexible(
-              child: Text(
-                'VitalAI Clinical Triage',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton.icon(
-            onPressed: () {
-              _loadPersistentHistory();
-              _scaffoldKey.currentState?.openEndDrawer();
-            },
-            icon: const Icon(Icons.history_rounded, size: 18),
-            label: Text('History (${_savedHistory.length})'),
-          ),
-          IconButton(
-            tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-            icon: Icon(
-              isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-            ),
-            onPressed: widget.onToggleTheme,
-          ),
-          IconButton(
-            tooltip: 'Model Audit & Metrics',
-            icon: const Icon(Icons.analytics_outlined),
-            onPressed: _connected ? _showModelAuditDialog : null,
-          ),
-          IconButton(
-            tooltip: 'API & AI Translator Settings',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: _editSettings,
-          ),
-        ],
-      ),
-      body: _loadingCatalog
-          ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1240),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_errorMessage != null) ...[
-                        MaterialBanner(
-                          content: Text(_errorMessage!),
-                          backgroundColor: isDark
-                              ? const Color(0xFF281216)
-                              : const Color(0xFFFEF2F2),
-                          actions: [
-                            TextButton(
-                              onPressed: _loadInitialCatalog,
-                              child: const Text('Retry'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      ClinicalContextPanel(
-                        value: _clinicalContext,
-                        syncRevision: _contextSyncRevision,
-                        onChanged: (next) =>
-                            setState(() => _clinicalContext = next),
-                      ),
-                      const SizedBox(height: 12),
-                      if (_sessionHistory.isNotEmpty) ...[
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              Text(
-                                'Recent:',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              ..._sessionHistory.map((entry) {
-                                final top = entry.response.predictions.first;
-                                final pct =
-                                    (top.probability * 100).toStringAsFixed(0);
-                                return Padding(
-                                  padding: const EdgeInsets.only(right: 8),
-                                  child: ActionChip(
-                                    label: Text(
-                                      '${top.disease} ($pct%)',
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: () {
-                                      setState(() {
-                                        _selectedKeys
-                                          ..clear()
-                                          ..addAll(entry.symptoms);
-                                        _absentKeys
-                                          ..clear()
-                                          ..addAll(entry.absentSymptoms);
-                                        _clinicalContext = entry.context;
-                                        _contextSyncRevision++;
-                                        _result = entry.response;
-                                      });
-                                    },
-                                  ),
-                                );
-                              }),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final wide = constraints.maxWidth >= 880;
-                          final selector = SymptomSelector(
-                            allSymptoms: _symptoms,
-                            selectedKeys: _selectedKeys,
-                            isLoading: _predicting,
-                            isParsing: _parsing,
-                            isTranscribing: _transcribing,
-                            canSubmit: _selectedKeys.isNotEmpty && _connected,
-                            llmReady: _llmConfiguredOnBackend ||
-                                _sessionLlmKey.isNotEmpty,
-                            llmProvider: _llmProvider,
-                            localSttAvailable: _localSttAvailable,
-                            lastParseFeedback: _lastParseFeedback,
-                            onToggleSymptom: _toggleSymptom,
-                            onApplyPreset: _applyPreset,
-                            onBulkExtract: _handleBulkExtract,
-                            onTranscribeAudio: _handleTranscribeAudio,
-                            onClearAll: _clearAllWithUndo,
-                            onSubmit: _runPrediction,
-                          );
-                          final results = KeyedSubtree(
-                            key: _resultsAnchorKey,
-                            child: TriageResultPanel(
-                              result: _result,
-                              selectedSymptoms: _selectedKeys,
-                              absentSymptoms: _absentKeys,
-                              liveFollowUps: _liveFollowUps,
-                              isLoadingFollowUps: _loadingFollowUps,
-                              symptomDisplayByKey: displayByKey,
-                              isExporting: _exporting,
-                              isSavingHistory: _savingHistory,
-                              onAddFollowUpSymptom: _addFollowUpSymptom,
-                              onMarkSymptomAbsent: _markSymptomAbsent,
-                              onRemoveAbsentSymptom: _removeAbsentSymptom,
-                              onRunTriageNow:
-                                  (_selectedKeys.isNotEmpty && _connected && !_predicting)
-                                      ? _runPrediction
-                                      : null,
-                              onCopySummary: _copySummary,
-                              onExportWord: _exportWordNote,
-                              onSaveHistory: _saveToPersistentHistory,
-                              onPrintReport: _printReport,
-                            ),
-                          );
+    final selector = SymptomSelector(
+      allSymptoms: _symptoms,
+      selectedKeys: _selectedKeys,
+      isLoading: _predicting,
+      isParsing: _parsing,
+      isTranscribing: _transcribing,
+      canSubmit: _selectedKeys.isNotEmpty && _connected,
+      llmReady: _llmConfiguredOnBackend || _sessionLlmKey.isNotEmpty,
+      llmProvider: _llmProvider,
+      localSttAvailable: _localSttAvailable,
+      lastParseFeedback: _lastParseFeedback,
+      hideInlineSubmit: isPhone,
+      onToggleSymptom: _toggleSymptom,
+      onApplyPreset: _applyPreset,
+      onBulkExtract: _handleBulkExtract,
+      onTranscribeAudio: _handleTranscribeAudio,
+      onClearAll: _clearAllWithUndo,
+      onSubmit: _runPrediction,
+    );
 
-                          if (wide) {
-                            return Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(flex: 5, child: selector),
-                                const SizedBox(width: 16),
-                                Expanded(flex: 6, child: results),
-                              ],
-                            );
-                          }
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              selector,
-                              const SizedBox(height: 16),
-                              results,
-                            ],
-                          );
+    final results = KeyedSubtree(
+      key: _resultsAnchorKey,
+      child: TriageResultPanel(
+        result: _result,
+        selectedSymptoms: _selectedKeys,
+        absentSymptoms: _absentKeys,
+        liveFollowUps: _liveFollowUps,
+        isLoadingFollowUps: _loadingFollowUps,
+        symptomDisplayByKey: displayByKey,
+        isExporting: _exporting,
+        isSavingHistory: _savingHistory,
+        onAddFollowUpSymptom: _addFollowUpSymptom,
+        onMarkSymptomAbsent: _markSymptomAbsent,
+        onRemoveAbsentSymptom: _removeAbsentSymptom,
+        onRunTriageNow: (_selectedKeys.isNotEmpty && _connected && !_predicting)
+            ? _runPrediction
+            : null,
+        onCopySummary: _copySummary,
+        onExportWord: _exportWordNote,
+        onSaveHistory: _saveToPersistentHistory,
+        onPrintReport: _printReport,
+      ),
+    );
+
+    final errorBanner = _errorMessage != null
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: MaterialBanner(
+              content: Text(_errorMessage!),
+              backgroundColor:
+                  isDark ? const Color(0xFF281216) : const Color(0xFFFEF2F2),
+              actions: [
+                TextButton(
+                  onPressed: _loadInitialCatalog,
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          )
+        : const SizedBox.shrink();
+
+    final recentStrip = _sessionHistory.isNotEmpty
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text(
+                    'Recent:',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ..._sessionHistory.map((entry) {
+                    final top = entry.response.predictions.first;
+                    final pct = (top.probability * 100).toStringAsFixed(0);
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ActionChip(
+                        label: Text(
+                          '${top.disease} ($pct%)',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          setState(() {
+                            _selectedKeys
+                              ..clear()
+                              ..addAll(entry.symptoms);
+                            _absentKeys
+                              ..clear()
+                              ..addAll(entry.absentSymptoms);
+                            _clinicalContext = entry.context;
+                            _contextSyncRevision++;
+                            _result = entry.response;
+                          });
+                          if (isPhone) _goToMobileTab(1);
                         },
                       ),
-                    ],
+                    );
+                  }),
+                ],
+              ),
+            ),
+          )
+        : const SizedBox.shrink();
+
+    final hasTriageBadge = _result != null || _liveFollowUps.isNotEmpty;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      child: Scaffold(
+        key: _scaffoldKey,
+        // Prevent right-edge drawer drag from competing with horizontal PageView swipes on phones
+        endDrawerEnableOpenDragGesture: !isPhone,
+        endDrawer: HistoryDrawer(
+          records: _savedHistory,
+          isLoading: _loadingHistory,
+          onRefresh: _loadPersistentHistory,
+          onRestore: _restoreSavedConsultation,
+          onDelete: _deleteSavedConsultation,
+        ),
+        appBar: AppBar(
+          titleSpacing: isPhone ? 12 : null,
+          title: Row(
+            children: [
+              Container(
+                width: isPhone ? 30 : 34,
+                height: isPhone ? 30 : 34,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [colors.primary, colors.secondary],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  Icons.local_hospital_rounded,
+                  color: Colors.white,
+                  size: isPhone ? 17 : 19,
+                ),
+              ),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Text(
+                  isPhone ? 'VitalAI' : 'VitalAI Clinical Triage',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: isPhone ? 18 : null,
                   ),
                 ),
               ),
+            ],
+          ),
+          actions: [
+            if (isPhone)
+              IconButton(
+                tooltip: 'History (${_savedHistory.length})',
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  _loadPersistentHistory();
+                  _scaffoldKey.currentState?.openEndDrawer();
+                },
+                icon: Badge(
+                  isLabelVisible: _savedHistory.isNotEmpty,
+                  label: Text('${_savedHistory.length}'),
+                  child: const Icon(Icons.history_rounded),
+                ),
+              )
+            else
+              TextButton.icon(
+                onPressed: () {
+                  _loadPersistentHistory();
+                  _scaffoldKey.currentState?.openEndDrawer();
+                },
+                icon: const Icon(Icons.history_rounded, size: 18),
+                label: Text('History (${_savedHistory.length})'),
+              ),
+            IconButton(
+              tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+              icon: Icon(
+                isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+              ),
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                widget.onToggleTheme?.call();
+              },
             ),
+            IconButton(
+              tooltip: 'API & AI Translator Settings',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: _editSettings,
+            ),
+          ],
+        ),
+        body: _loadingCatalog
+            ? const Center(child: CircularProgressIndicator())
+            : isPhone
+                ? Column(
+                    children: [
+                      Expanded(
+                        child: PageView(
+                          controller: _mobilePageController,
+                          physics: const BouncingScrollPhysics(),
+                          onPageChanged: (idx) {
+                            HapticFeedback.selectionClick();
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            setState(() => _mobileTab = idx);
+                          },
+                          children: [
+                            // Page 0: Symptoms & Bedside Context (swipe left -> Triage & Q&A)
+                            RefreshIndicator(
+                              onRefresh: _loadInitialCatalog,
+                              child: SingleChildScrollView(
+                                key: const PageStorageKey('mobile_intake'),
+                                controller: _mobileIntakeScroll,
+                                physics: const ClampingScrollPhysics(
+                                  parent: AlwaysScrollableScrollPhysics(),
+                                ),
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 10, 12, 20),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    errorBanner,
+                                    ClinicalContextPanel(
+                                      value: _clinicalContext,
+                                      syncRevision: _contextSyncRevision,
+                                      onChanged: (next) => setState(
+                                          () => _clinicalContext = next),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    recentStrip,
+                                    selector,
+                                  ],
+                                ),
+                              ),
+                            ),
+                            // Page 1: Guided Intake Q&A & Triage Results (firmly bounded scroll, swipe right -> Symptoms)
+                            SingleChildScrollView(
+                              key: const PageStorageKey('mobile_triage'),
+                              controller: _mobileTriageScroll,
+                              physics: const ClampingScrollPhysics(),
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              padding:
+                                  const EdgeInsets.fromLTRB(12, 10, 12, 20),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.stretch,
+                                children: [
+                                  errorBanner,
+                                  if (_selectedKeys.isNotEmpty)
+                                    Padding(
+                                      padding:
+                                          const EdgeInsets.only(bottom: 8),
+                                      child: Wrap(
+                                        alignment:
+                                            WrapAlignment.spaceBetween,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        spacing: 8,
+                                        runSpacing: 4,
+                                        children: [
+                                          TextButton.icon(
+                                            onPressed: () =>
+                                                _goToMobileTab(0),
+                                            icon: const Icon(
+                                                Icons.arrow_back_rounded,
+                                                size: 17),
+                                            label: Text(
+                                                'Symptoms (${_selectedKeys.length})'),
+                                            style: TextButton.styleFrom(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 6),
+                                            ),
+                                          ),
+                                          if (_result != null)
+                                            TextButton(
+                                              onPressed: _clearAllWithUndo,
+                                              style: TextButton.styleFrom(
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                padding: const EdgeInsets
+                                                    .symmetric(horizontal: 8),
+                                              ),
+                                              child: const Text('New Case'),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  results,
+                                  if (_result == null &&
+                                      _selectedKeys.isEmpty) ...[
+                                    const SizedBox(height: 12),
+                                    Center(
+                                      child: FilledButton.tonalIcon(
+                                        onPressed: () => _goToMobileTab(0),
+                                        icon: const Icon(
+                                            Icons.arrow_back_rounded,
+                                            size: 17),
+                                        label: const Text(
+                                            'Swipe right or tap to add symptoms'),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Smoothly animated sticky bottom action bar on phone Intake page
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        child: (_mobileTab == 0 && _selectedKeys.isNotEmpty)
+                            ? Container(
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                                decoration: BoxDecoration(
+                                  color: colors.surface,
+                                  border: Border(
+                                    top: BorderSide(
+                                        color: colors.outlineVariant),
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (_result == null &&
+                                        _liveFollowUps.isNotEmpty)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 6),
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Icon(Icons.swipe_left_rounded,
+                                                size: 14,
+                                                color: colors.primary),
+                                            const SizedBox(width: 5),
+                                            Flexible(
+                                              child: Text(
+                                                '${_liveFollowUps.length} follow-up questions — swipe left or tap Q&A',
+                                                overflow: TextOverflow.ellipsis,
+                                                maxLines: 1,
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color:
+                                                      colors.onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    Row(
+                                      children: [
+                                        if (_result == null &&
+                                            (_liveFollowUps.isNotEmpty ||
+                                                _loadingFollowUps)) ...[
+                                          OutlinedButton.icon(
+                                            onPressed: () => _goToMobileTab(1),
+                                            icon: _loadingFollowUps
+                                                ? const SizedBox(
+                                                    width: 14,
+                                                    height: 14,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                            strokeWidth: 2),
+                                                  )
+                                                : Icon(Icons.quiz_outlined,
+                                                    size: 17,
+                                                    color: colors.primary),
+                                            label: Text(
+                                              _liveFollowUps.isNotEmpty
+                                                  ? 'Q&A (${_liveFollowUps.length})'
+                                                  : 'Q&A',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            style: OutlinedButton.styleFrom(
+                                              minimumSize: const Size(0, 46),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 12),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                        ],
+                                        Expanded(
+                                          child: FilledButton.icon(
+                                            onPressed: _connected &&
+                                                    !_predicting
+                                                ? _runPrediction
+                                                : null,
+                                            icon: _predicting
+                                                ? SizedBox(
+                                                    width: 18,
+                                                    height: 18,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: colors.onPrimary,
+                                                    ),
+                                                  )
+                                                : const Icon(
+                                                    Icons
+                                                        .medical_services_outlined,
+                                                    size: 18,
+                                                  ),
+                                            label: Text(
+                                              _predicting
+                                                  ? 'Evaluating...'
+                                                  : 'Assess Triage (${_selectedKeys.length})',
+                                              style: const TextStyle(
+                                                  fontWeight: FontWeight.w700),
+                                            ),
+                                            style: FilledButton.styleFrom(
+                                              minimumSize:
+                                                  const Size.fromHeight(46),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  )
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1240),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            errorBanner,
+                            ClinicalContextPanel(
+                              value: _clinicalContext,
+                              syncRevision: _contextSyncRevision,
+                              onChanged: (next) =>
+                                  setState(() => _clinicalContext = next),
+                            ),
+                            const SizedBox(height: 12),
+                            recentStrip,
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final wide = constraints.maxWidth >= 880;
+                                if (wide) {
+                                  return Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(flex: 5, child: selector),
+                                      const SizedBox(width: 16),
+                                      Expanded(flex: 6, child: results),
+                                    ],
+                                  );
+                                }
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    selector,
+                                    const SizedBox(height: 16),
+                                    results,
+                                  ],
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+        bottomNavigationBar: isPhone
+            ? NavigationBar(
+                height: 64,
+                selectedIndex: _mobileTab,
+                onDestinationSelected: (idx) => _goToMobileTab(idx),
+                destinations: [
+                  NavigationDestination(
+                    icon: Badge(
+                      isLabelVisible: _selectedKeys.isNotEmpty,
+                      label: Text('${_selectedKeys.length}'),
+                      child: const Icon(Icons.medical_information_outlined),
+                    ),
+                    selectedIcon: Badge(
+                      isLabelVisible: _selectedKeys.isNotEmpty,
+                      label: Text('${_selectedKeys.length}'),
+                      child: const Icon(Icons.medical_information_rounded),
+                    ),
+                    label: 'Symptoms',
+                  ),
+                  NavigationDestination(
+                    icon: Badge(
+                      isLabelVisible: hasTriageBadge,
+                      label: _result != null
+                          ? null
+                          : Text('${_liveFollowUps.length}'),
+                      child: const Icon(Icons.monitor_heart_outlined),
+                    ),
+                    selectedIcon: Badge(
+                      isLabelVisible: hasTriageBadge,
+                      label: _result != null
+                          ? null
+                          : Text('${_liveFollowUps.length}'),
+                      child: const Icon(Icons.monitor_heart_rounded),
+                    ),
+                    label: 'Triage & Q&A',
+                  ),
+                ],
+              )
+            : null,
+      ),
     );
   }
 }

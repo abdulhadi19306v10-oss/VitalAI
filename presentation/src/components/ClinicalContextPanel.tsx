@@ -1,3 +1,5 @@
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
 import {
   ChevronDown,
   Clock,
@@ -7,7 +9,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import {
   countActiveIntakeSections,
@@ -17,6 +19,7 @@ import {
   type ClinicalIntakeData,
 } from '../types/triage';
 import { computeNews2Preview } from '../utils/news2';
+import { Collapsible, prefersReducedMotion } from './MotionPrimitives';
 
 interface ClinicalContextPanelProps {
   value: ClinicalIntakeData;
@@ -66,10 +69,43 @@ function parseOptionalNumber(raw: string): number | null {
 export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelProps) {
   const [expanded, setExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<number>(0);
+  const prevTabRef = useRef<number>(0);
+  const tabContentRef = useRef<HTMLDivElement>(null);
+  const newsPillRef = useRef<HTMLSpanElement>(null);
 
   const newsPreview = computeNews2Preview(value.vitals);
   const activeCount = countActiveIntakeSections(value);
   const accent = newsTierAccent(newsPreview.tier);
+
+  const selectTab = (next: number) => {
+    prevTabRef.current = activeTab;
+    setActiveTab(next);
+  };
+
+  useGSAP(
+    () => {
+      if (!expanded || !tabContentRef.current || prefersReducedMotion()) return;
+      const dir = activeTab >= prevTabRef.current ? 1 : -1;
+      gsap.fromTo(
+        tabContentRef.current,
+        { opacity: 0, x: dir * 16 },
+        { opacity: 1, x: 0, duration: 0.24, ease: 'power2.out', clearProps: 'transform' },
+      );
+    },
+    { dependencies: [activeTab, expanded] },
+  );
+
+  useGSAP(
+    () => {
+      if (!newsPreview.has_vitals || !newsPillRef.current || prefersReducedMotion()) return;
+      gsap.fromTo(
+        newsPillRef.current,
+        { scale: 0.88 },
+        { scale: 1, duration: 0.28, ease: 'back.out(2)', clearProps: 'transform' },
+      );
+    },
+    { dependencies: [newsPreview.score, newsPreview.tier, newsPreview.has_vitals] },
+  );
 
   const tabs = [
     {
@@ -147,7 +183,8 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
           </span>
           {newsPreview.has_vitals && (
             <span
-              className="inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-bold"
+              ref={newsPillRef}
+              className="tabular-nums inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-bold"
               style={{
                 color: accent,
                 backgroundColor: `color-mix(in srgb, ${accent} 14%, transparent)`,
@@ -191,11 +228,11 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
                     if (isSelected) {
                       setExpanded(false);
                     } else {
-                      setActiveTab(idx);
+                      selectTab(idx);
                       setExpanded(true);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition"
+                  className="vital-press inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold"
                   style={{
                     borderColor: isSelected ? 'var(--primary)' : 'var(--border)',
                     backgroundColor: isSelected
@@ -231,9 +268,9 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
       </div>
 
       {/* Collapsible content */}
-      {expanded && (
+      <Collapsible open={expanded}>
         <div
-          className="animate-fade-up border-t"
+          className="border-t"
           style={{ borderColor: 'var(--border)' }}
         >
           {/* Mobile horizontal tab strip */}
@@ -245,8 +282,8 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
                 <button
                   key={tab.label}
                   type="button"
-                  onClick={() => setActiveTab(idx)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                  onClick={() => selectTab(idx)}
+                  className="vital-press inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold"
                   style={{
                     borderColor: isSelected ? 'var(--primary)' : 'var(--border)',
                     backgroundColor: isSelected
@@ -266,7 +303,7 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
             })}
           </div>
 
-          <div className="p-3.5 sm:p-4">
+          <div ref={tabContentRef} className="p-3.5 sm:p-4">
             {activeTab === 0 && (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-6">
@@ -634,7 +671,7 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
             )}
           </div>
         </div>
-      )}
+      </Collapsible>
     </section>
   );
 }

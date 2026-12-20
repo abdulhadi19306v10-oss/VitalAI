@@ -1,3 +1,5 @@
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
 import {
   ArrowLeft,
   ClipboardList,
@@ -12,7 +14,7 @@ import { ClinicalContextPanel } from './components/ClinicalContextPanel';
 import { ExportDocxModal } from './components/ExportDocxModal';
 import { Header } from './components/Header';
 import { HistoryDrawer } from './components/HistoryDrawer';
-import { MetricsModal } from './components/MetricsModal';
+import { prefersReducedMotion } from './components/MotionPrimitives';
 import { SettingsModal } from './components/SettingsModal';
 import { SymptomSelector } from './components/SymptomSelector';
 import { Toast, type ToastState } from './components/Toast';
@@ -105,12 +107,68 @@ export default function App() {
   const [mobileTab, setMobileTab] = useState<0 | 1>(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [metricsOpen, setMetricsOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const followUpSeqRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const mobileBarRef = useRef<HTMLDivElement>(null);
+  const prevMobileTabRef = useRef<0 | 1>(0);
+
+  useGSAP(
+    () => {
+      if (loadingCatalog || !workspaceRef.current || prefersReducedMotion()) return;
+      const sections = workspaceRef.current.querySelectorAll('.workspace-reveal');
+      if (sections.length === 0) return;
+      gsap.fromTo(
+        sections,
+        { opacity: 0, y: 14 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.4,
+          stagger: 0.07,
+          ease: 'power3.out',
+          clearProps: 'transform',
+        },
+      );
+    },
+    { scope: workspaceRef, dependencies: [loadingCatalog] },
+  );
+
+  useGSAP(
+    () => {
+      if (loadingCatalog || !workspaceRef.current || prefersReducedMotion()) return;
+      if (window.innerWidth >= 640) return;
+      const dir = mobileTab >= prevMobileTabRef.current ? 1 : -1;
+      prevMobileTabRef.current = mobileTab;
+      const target = workspaceRef.current.querySelector(
+        mobileTab === 0 ? '.mobile-pane-0' : '.mobile-pane-1',
+      );
+      if (target) {
+        gsap.fromTo(
+          target,
+          { opacity: 0, x: dir * 24 },
+          { opacity: 1, x: 0, duration: 0.28, ease: 'power2.out', clearProps: 'transform' },
+        );
+      }
+    },
+    { scope: workspaceRef, dependencies: [mobileTab, loadingCatalog] },
+  );
+
+  const showMobileBar = mobileTab === 0 && selectedKeys.length > 0 && !loadingCatalog;
+  useGSAP(
+    () => {
+      if (!showMobileBar || !mobileBarRef.current || prefersReducedMotion()) return;
+      gsap.fromTo(
+        mobileBarRef.current,
+        { opacity: 0, y: 20 },
+        { opacity: 1, y: 0, duration: 0.26, ease: 'power3.out', clearProps: 'transform' },
+      );
+    },
+    { dependencies: [showMobileBar] },
+  );
 
   const symptomDisplayByKey = useMemo(() => {
     const map: Record<string, string> = {};
@@ -152,7 +210,6 @@ export default function App() {
       if (e.key === 'Escape') {
         setHistoryOpen(false);
         setSettingsOpen(false);
-        setMetricsOpen(false);
         setExportModalOpen(false);
       }
     };
@@ -554,14 +611,12 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col">
       <Header
-        connected={connected}
         historyCount={savedHistory.length}
         isDark={isDark}
         onOpenHistory={() => {
           setHistoryOpen(true);
           if (connected) void loadPersistentHistory(apiClient);
         }}
-        onOpenMetrics={() => setMetricsOpen(true)}
         onToggleTheme={() => setIsDark((p) => !p)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -600,9 +655,9 @@ export default function App() {
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div ref={workspaceRef} className="space-y-3">
             {/* Desktop / Tablet: always show context panel at top; Mobile: only on Symptoms tab */}
-            <div className={mobileTab === 0 ? 'block' : 'hidden sm:block'}>
+            <div className={`workspace-reveal ${mobileTab === 0 ? 'block' : 'hidden sm:block'}`}>
               <ClinicalContextPanel
                 value={clinicalContext}
                 onChange={setClinicalContext}
@@ -652,7 +707,7 @@ export default function App() {
             {/* Main 2-column responsive workspace (mobile switches via bottom nav) */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
               <div
-                className={`lg:col-span-5 ${
+                className={`workspace-reveal mobile-pane-0 lg:col-span-5 ${
                   mobileTab === 0 ? 'block' : 'hidden sm:block'
                 }`}
               >
@@ -675,7 +730,7 @@ export default function App() {
               </div>
 
               <div
-                className={`lg:col-span-7 ${
+                className={`workspace-reveal mobile-pane-1 lg:col-span-7 ${
                   mobileTab === 1 ? 'block' : 'hidden sm:block'
                 }`}
               >
@@ -750,8 +805,9 @@ export default function App() {
       </main>
 
       {/* Mobile sticky action bar on Symptoms tab */}
-      {mobileTab === 0 && selectedKeys.length > 0 && !loadingCatalog && (
+      {showMobileBar && (
         <div
+          ref={mobileBarRef}
           className="fixed inset-x-0 bottom-16 z-20 border-t px-3 py-2 sm:hidden"
           style={{
             backgroundColor: 'var(--surface)',
@@ -861,12 +917,6 @@ export default function App() {
         initialApiKey={sessionApiKey}
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
-      />
-
-      <MetricsModal
-        open={metricsOpen}
-        apiClient={apiClient}
-        onClose={() => setMetricsOpen(false)}
       />
 
       <ExportDocxModal

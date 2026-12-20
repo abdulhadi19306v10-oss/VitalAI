@@ -1,6 +1,8 @@
 import { Download, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { ModalShell } from './MotionPrimitives';
+
 interface ExportDocxModalProps {
   open: boolean;
   initialName: string;
@@ -20,8 +22,6 @@ export function ExportDocxModal({
     if (open) setName(initialName);
   }, [open, initialName]);
 
-  if (!open) return null;
-
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     onConfirm(name.trim());
@@ -29,15 +29,8 @@ export function ExportDocxModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-black/55 backdrop-blur-[1px]"
-        onClick={onClose}
-      />
-      <form
-        onSubmit={submit}
-        className="vital-card animate-fade-up relative z-10 w-full max-w-md p-5 shadow-2xl"
-      >
+    <ModalShell open={open} onClose={onClose} maxWidthClass="max-w-md" className="p-5">
+      <form onSubmit={submit}>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-base font-bold">Download Consultation Sheet (.docx)</h2>
           <button
@@ -87,6 +80,6 @@ export function ExportDocxModal({
           </button>
         </div>
       </form>
-    </div>
+    </ModalShell>
   );
 }

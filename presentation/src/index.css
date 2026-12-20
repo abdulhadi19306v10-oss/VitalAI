@@ -80,6 +80,20 @@ body {
   transition: background-color 200ms ease, color 200ms ease;
 }
 
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled {
+    cursor: not-allowed;
+  }
+}
+
 .vital-card {
   background-color: var(--surface);
   border: 1px solid var(--border);
@@ -135,6 +149,51 @@ body {
 
 .animate-slide-in-right {
   animation: slide-in-right 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Tactile press feedback for clinical buttons and chips */
+.vital-press {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease,
+    opacity 160ms ease;
+}
+
+.vital-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Subtle ambient pulse for CRITICAL urgency badge */
+@keyframes critical-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(220, 38, 38, 0);
+  }
+}
+
+.vital-critical-pulse {
+  animation: critical-pulse 2.1s ease-in-out infinite;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Respect user reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Subtle clinical scrollbar */

@@ -1,3 +1,5 @@
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
 import {
   FolderOpen,
   History,
@@ -7,8 +9,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useRef } from 'react';
 
 import { hasAnyVitals, type SavedConsultationRecord } from '../types/triage';
+import { prefersReducedMotion } from './MotionPrimitives';
 
 interface HistoryDrawerProps {
   open: boolean;
@@ -42,16 +46,60 @@ export function HistoryDrawer({
   onRestore,
   onDelete,
 }: HistoryDrawerProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+
+  useGSAP(
+    () => {
+      if (!open || !backdropRef.current || !panelRef.current) return;
+      if (prefersReducedMotion()) {
+        gsap.set(backdropRef.current, { opacity: 1 });
+        gsap.set(panelRef.current, { x: 0 });
+        return;
+      }
+      gsap.fromTo(
+        backdropRef.current,
+        { opacity: 0 },
+        { opacity: 1, duration: 0.24, ease: 'power2.out' },
+      );
+      gsap.fromTo(
+        panelRef.current,
+        { x: '100%' },
+        { x: '0%', duration: 0.32, ease: 'power3.out', clearProps: 'transform' },
+      );
+      const cards = panelRef.current.querySelectorAll('.history-card');
+      if (cards.length > 0) {
+        gsap.fromTo(
+          cards,
+          { opacity: 0, y: 12 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.28,
+            stagger: 0.04,
+            delay: 0.1,
+            ease: 'power2.out',
+            clearProps: 'transform',
+          },
+        );
+      }
+    },
+    { scope: rootRef, dependencies: [open, records.length] },
+  );
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div ref={rootRef} className="fixed inset-0 z-50 flex justify-end">
       <div
-        className="absolute inset-0 bg-black/50 backdrop-blur-[1px]"
+        ref={backdropRef}
+        className="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
         onClick={onClose}
       />
       <aside
-        className="animate-slide-in-right relative z-10 flex h-full w-full max-w-[390px] flex-col border-l shadow-2xl"
+        ref={panelRef}
+        className="relative z-10 flex h-full w-full max-w-[390px] flex-col border-l shadow-2xl"
         style={{
           backgroundColor: 'var(--header)',
           borderColor: 'var(--border)',
@@ -124,7 +172,7 @@ export function HistoryDrawer({
                 return (
                   <div
                     key={key}
-                    className="rounded-xl border p-3"
+                    className="history-card rounded-xl border p-3"
                     style={{
                       backgroundColor: 'var(--surface-low)',
                       borderColor: 'var(--border)',

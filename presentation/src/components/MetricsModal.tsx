@@ -1,8 +1,11 @@
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
 import { BarChart3, Loader2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { VitalApiClient } from '../services/api';
 import type { CompactMetricsResponse, ModelMetricEntry } from '../types/triage';
+import { ModalShell, prefersReducedMotion } from './MotionPrimitives';
 
 interface MetricsModalProps {
   open: boolean;
@@ -28,6 +31,30 @@ export function MetricsModal({ open, apiClient, onClose }: MetricsModalProps) {
   const [data, setData] = useState<CompactMetricsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      if (!data || !bodyRef.current || prefersReducedMotion()) return;
+      const stats = bodyRef.current.querySelectorAll('.metric-stat');
+      const rows = bodyRef.current.querySelectorAll('.metric-row');
+      if (stats.length > 0) {
+        gsap.fromTo(
+          stats,
+          { opacity: 0, y: 10, scale: 0.96 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.3, stagger: 0.05, ease: 'power2.out' },
+        );
+      }
+      if (rows.length > 0) {
+        gsap.fromTo(
+          rows,
+          { opacity: 0, x: -8 },
+          { opacity: 1, x: 0, duration: 0.28, stagger: 0.06, delay: 0.12, ease: 'power2.out' },
+        );
+      }
+    },
+    { scope: bodyRef, dependencies: [data] },
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -51,17 +78,15 @@ export function MetricsModal({ open, apiClient, onClose }: MetricsModalProps) {
     };
   }, [open, apiClient]);
 
-  if (!open) return null;
-
   const diag = data?.dataset_diagnostics ?? {};
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-black/55 backdrop-blur-[1px]"
-        onClick={onClose}
-      />
-      <div className="vital-card animate-fade-up relative z-10 flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden shadow-2xl">
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      maxWidthClass="max-w-3xl"
+      className="flex max-h-[85vh] flex-col overflow-hidden"
+    >
         <div
           className="flex items-center justify-between border-b px-5 py-3.5"
           style={{ borderColor: 'var(--border)' }}
@@ -81,7 +106,7 @@ export function MetricsModal({ open, apiClient, onClose }: MetricsModalProps) {
           </button>
         </div>
 
-        <div className="overflow-y-auto p-5">
+        <div ref={bodyRef} className="overflow-y-auto p-5">
           {loading ? (
             <div className="flex h-40 items-center justify-center">
               <Loader2
@@ -167,7 +192,7 @@ export function MetricsModal({ open, apiClient, onClose }: MetricsModalProps) {
                       return (
                         <tr
                           key={getModelLabel(rec)}
-                          className="border-b last:border-b-0"
+                          className="metric-row border-b last:border-b-0"
                           style={{ borderColor: 'var(--border)' }}
                         >
                           <td className="px-3 py-2.5 font-bold">{getModelLabel(rec)}</td>
@@ -187,15 +212,14 @@ export function MetricsModal({ open, apiClient, onClose }: MetricsModalProps) {
             </div>
           ) : null}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }
 
 function StatCard({ label, value }: { label: string; value: string }) {
   return (
     <div
-      className="rounded-xl border p-3"
+      className="metric-stat rounded-xl border p-3"
       style={{
         backgroundColor: 'var(--surface-low)',
         borderColor: 'var(--border)',

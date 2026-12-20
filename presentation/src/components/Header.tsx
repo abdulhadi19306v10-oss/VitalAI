@@ -1,21 +1,17 @@
-import { BarChart3, History, Hospital, Moon, Settings, Sun } from 'lucide-react';
+import { History, Hospital, Moon, Settings, Sun } from 'lucide-react';
 
 interface HeaderProps {
-  connected: boolean;
   historyCount: number;
   isDark: boolean;
   onOpenHistory: () => void;
-  onOpenMetrics: () => void;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
 }
 
 export function Header({
-  connected,
   historyCount,
   isDark,
   onOpenHistory,
-  onOpenMetrics,
   onToggleTheme,
   onOpenSettings,
 }: HeaderProps) {
@@ -37,42 +33,13 @@ export function Header({
           >
             <Hospital className="h-[18px] w-[18px] sm:h-5 sm:w-5" />
           </div>
-          <div className="flex min-w-0 items-center gap-2.5">
-            <h1 className="truncate text-[17px] font-extrabold tracking-tight sm:text-lg">
-              <span className="sm:hidden">VitalAI</span>
-              <span className="hidden sm:inline">VitalAI Clinical Triage</span>
-            </h1>
-            <span
-              className="hidden items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold md:inline-flex"
-              style={{
-                borderColor: connected ? 'var(--ok-border)' : 'var(--danger-border)',
-                backgroundColor: connected ? 'var(--ok-bg)' : 'var(--danger-bg)',
-                color: connected ? 'var(--ok)' : 'var(--danger-text)',
-              }}
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{
-                  backgroundColor: connected ? '#10b981' : '#ef4444',
-                }}
-              />
-              {connected ? 'API Ready' : 'Offline'}
-            </span>
-          </div>
+          <h1 className="truncate text-[17px] font-extrabold tracking-tight sm:text-lg">
+            <span className="sm:hidden">VitalAI</span>
+            <span className="hidden sm:inline">VitalAI Clinical Triage</span>
+          </h1>
         </div>
 
         <nav className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-          <button
-            type="button"
-            onClick={onOpenMetrics}
-            title="Model Evaluation Audit"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition hover:bg-[var(--surface-container)] sm:px-3"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <BarChart3 className="h-[17px] w-[17px]" />
-            <span className="hidden md:inline">Model Audit</span>
-          </button>
-
           <button
             type="button"
             onClick={onOpenHistory}

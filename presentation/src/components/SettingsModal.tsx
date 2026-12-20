@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 
+import { ModalShell } from './MotionPrimitives';
+
 interface SettingsModalProps {
   open: boolean;
   initialUrl: string;
@@ -26,8 +28,6 @@ export function SettingsModal({
     }
   }, [open, initialUrl, initialApiKey]);
 
-  if (!open) return null;
-
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     onSave(url.trim(), apiKey.trim());
@@ -35,15 +35,8 @@ export function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-black/55 backdrop-blur-[1px]"
-        onClick={onClose}
-      />
-      <form
-        onSubmit={submit}
-        className="vital-card animate-fade-up relative z-10 w-full max-w-md p-5 shadow-2xl"
-      >
+    <ModalShell open={open} onClose={onClose} maxWidthClass="max-w-md" className="p-5">
+      <form onSubmit={submit}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-bold">API &amp; AI Translator Settings</h2>
           <button
@@ -122,6 +115,6 @@ export function SettingsModal({
           </button>
         </div>
       </form>
-    </div>
+    </ModalShell>
   );
 }

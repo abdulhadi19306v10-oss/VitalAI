@@ -1,3 +1,5 @@
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
 import {
   AudioLines,
   ChevronDown,
@@ -21,6 +23,7 @@ import type {
   SymptomItem,
   TranscribeResponse,
 } from '../types/triage';
+import { Collapsible, prefersReducedMotion } from './MotionPrimitives';
 
 interface ClinicalPreset {
   title: string;
@@ -157,6 +160,10 @@ export function SymptomSelector({
   }
   const searchInputRef = useRef<HTMLInputElement>(null);
   const presetRef = useRef<HTMLDivElement>(null);
+  const presetMenuRef = useRef<HTMLDivElement>(null);
+  const chipGridRef = useRef<HTMLDivElement>(null);
+  const selectedGridRef = useRef<HTMLDivElement>(null);
+  const prevSelectedLenRef = useRef(0);
   const timerRef = useRef<number | null>(null);
 
   const supportsLive = voiceRef.current.supportsLiveSpeech;
@@ -183,6 +190,60 @@ export function SymptomSelector({
     window.addEventListener('mousedown', onOutside);
     return () => window.removeEventListener('mousedown', onOutside);
   }, [showPresets]);
+
+  useGSAP(
+    () => {
+      if (!showPresets || !presetMenuRef.current || prefersReducedMotion()) return;
+      gsap.fromTo(
+        presetMenuRef.current,
+        { opacity: 0, scale: 0.95, y: -6, transformOrigin: 'top right' },
+        { opacity: 1, scale: 1, y: 0, duration: 0.2, ease: 'power2.out', clearProps: 'transform' },
+      );
+    },
+    { dependencies: [showPresets] },
+  );
+
+  useGSAP(
+    () => {
+      if (!chipGridRef.current || prefersReducedMotion()) return;
+      const chips = chipGridRef.current.querySelectorAll('.symptom-chip');
+      if (chips.length === 0) return;
+      gsap.fromTo(
+        chips,
+        { opacity: 0, y: 8, scale: 0.97 },
+        {
+          opacity: 1,
+          y: 0,
+          scale: 1,
+          duration: 0.24,
+          stagger: { each: 0.012, amount: 0.18 },
+          ease: 'power2.out',
+          clearProps: 'transform',
+        },
+      );
+    },
+    { scope: chipGridRef, dependencies: [activeFilter, query] },
+  );
+
+  useGSAP(
+    () => {
+      const prevLen = prevSelectedLenRef.current;
+      prevSelectedLenRef.current = selectedKeys.length;
+      if (selectedKeys.length <= prevLen || !selectedGridRef.current || prefersReducedMotion()) {
+        return;
+      }
+      const chips = selectedGridRef.current.querySelectorAll('.selected-chip');
+      const last = chips[chips.length - 1];
+      if (last) {
+        gsap.fromTo(
+          last,
+          { opacity: 0, scale: 0.8 },
+          { opacity: 1, scale: 1, duration: 0.26, ease: 'back.out(2)', clearProps: 'transform' },
+        );
+      }
+    },
+    { scope: selectedGridRef, dependencies: [selectedKeys.length] },
+  );
 
   const selectedSet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
   const symptomByKey = useMemo(() => {
@@ -395,7 +456,8 @@ export function SymptomSelector({
               </button>
               {showPresets && (
                 <div
-                  className="animate-fade-up absolute right-0 z-20 mt-1.5 w-72 overflow-hidden rounded-xl border shadow-xl"
+                  ref={presetMenuRef}
+                  className="absolute right-0 z-20 mt-1.5 w-72 overflow-hidden rounded-xl border shadow-xl"
                   style={{
                     backgroundColor: 'var(--surface)',
                     borderColor: 'var(--border)',
@@ -550,8 +612,8 @@ export function SymptomSelector({
       </div>
 
       {/* Collapsible bulk note / voice transcript panel */}
-      {showBulkPaste && (
-        <div className="animate-fade-up mb-3 space-y-2">
+      <Collapsible open={showBulkPaste}>
+        <div className="mb-3 space-y-2">
           {voiceStatus && (
             <div
               className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold"
@@ -654,10 +716,10 @@ export function SymptomSelector({
             </div>
           )}
         </div>
-      )}
+      </Collapsible>
 
       {/* Selected chips */}
-      {selectedItems.length > 0 && (
+      <Collapsible open={selectedItems.length > 0}>
         <div className="mb-3 space-y-2">
           <div className="flex items-center justify-between">
             <span
@@ -678,13 +740,13 @@ export function SymptomSelector({
               Clear all
             </button>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div ref={selectedGridRef} className="flex flex-wrap gap-1.5">
             {selectedItems.map((item) => (
               <button
                 key={item.key}
                 type="button"
                 onClick={() => onToggleSymptom(item.key)}
-                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition"
+                className="selected-chip vital-press inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold"
                 style={{
                   backgroundColor: 'var(--primary-container)',
                   borderColor: 'var(--primary)',
@@ -697,7 +759,7 @@ export function SymptomSelector({
             ))}
           </div>
         </div>
-      )}
+      </Collapsible>
 
       {/* Primary desktop CTA */}
       {!hideInlineSubmit && (
@@ -705,7 +767,7 @@ export function SymptomSelector({
           type="button"
           disabled={!canSubmit || isLoading}
           onClick={onSubmit}
-          className="mb-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold text-white transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45"
+          className="vital-press mb-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45"
           style={{ backgroundColor: 'var(--primary)' }}
         >
           {isLoading ? (
@@ -729,7 +791,7 @@ export function SymptomSelector({
                 key={tab}
                 type="button"
                 onClick={() => setActiveFilter(tab)}
-                className="shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold transition"
+                className="vital-press shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold"
                 style={{
                   borderColor: current ? 'var(--primary)' : 'var(--border)',
                   backgroundColor: current
@@ -764,13 +826,13 @@ export function SymptomSelector({
             : 'All symptoms in this filter are selected.'}
         </p>
       ) : (
-        <div className="flex flex-wrap gap-1.5 sm:gap-2">
+        <div ref={chipGridRef} className="flex flex-wrap gap-1.5 sm:gap-2">
           {visibleSymptoms.map((item) => (
             <button
               key={item.key}
               type="button"
               onClick={() => onToggleSymptom(item.key)}
-              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:border-[var(--primary)] hover:bg-[var(--surface-container)] sm:text-[13px]"
+              className="symptom-chip vital-press inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium hover:border-[var(--primary)] hover:bg-[var(--surface-container)] sm:text-[13px]"
               style={{
                 backgroundColor: 'var(--surface-low)',
                 borderColor: 'var(--border)',

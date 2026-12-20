@@ -1,3 +1,5 @@
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
 import {
   AlertTriangle,
   Ban,
@@ -17,13 +19,14 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import type {
   FollowUpSymptom,
   News2Summary,
   PredictResponse,
 } from '../types/triage';
+import { Collapsible, CountUp, prefersReducedMotion } from './MotionPrimitives';
 
 interface TriageResultPanelProps {
   result: PredictResponse | null;
@@ -109,6 +112,7 @@ export function TriageResultPanel({
 }: TriageResultPanelProps) {
   const [showOtherCauses, setShowOtherCauses] = useState(false);
   const [showRuleLogic, setShowRuleLogic] = useState(false);
+  const resultsRootRef = useRef<HTMLDivElement>(null);
 
   const keyByDisplayName = useMemo(() => {
     const map: Record<string, string> = {};
@@ -117,6 +121,48 @@ export function TriageResultPanel({
     }
     return map;
   }, [symptomDisplayByKey]);
+
+  const resultAnimKey = result
+    ? `${result.normalized_symptoms.join(',')}_${result.triage.urgency}_${result.triage.news2?.score ?? -1}_${absentSymptoms.length}`
+    : '';
+
+  useGSAP(
+    () => {
+      if (!result || !resultsRootRef.current || prefersReducedMotion()) return;
+      const cards = resultsRootRef.current.querySelectorAll('.triage-card-reveal');
+      const bars = resultsRootRef.current.querySelectorAll('.prob-bar-fill');
+
+      const tl = gsap.timeline();
+      if (cards.length > 0) {
+        tl.fromTo(
+          cards,
+          { opacity: 0, y: 18 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.42,
+            stagger: 0.065,
+            ease: 'power3.out',
+            clearProps: 'transform',
+          },
+        );
+      }
+      if (bars.length > 0) {
+        tl.fromTo(
+          bars,
+          { scaleX: 0, transformOrigin: 'left center' },
+          {
+            scaleX: 1,
+            duration: 0.65,
+            stagger: 0.08,
+            ease: 'power3.out',
+          },
+          0.12,
+        );
+      }
+    },
+    { scope: resultsRootRef, dependencies: [resultAnimKey] },
+  );
 
   // Empty state / Pre-triage guided intake
   if (!result) {
@@ -189,12 +235,13 @@ export function TriageResultPanel({
 
   return (
     <div
-      key={`${result.normalized_symptoms.join(',')}_${triage.urgency}_${triage.news2?.score ?? -1}_${absentSymptoms.length}`}
-      className="animate-fade-up space-y-3"
+      ref={resultsRootRef}
+      key={resultAnimKey}
+      className="space-y-3"
     >
       {/* 1. Urgency Banner & Clinical Export Toolbar */}
       <section
-        className="rounded-[14px] border-[1.5px] p-4 sm:p-5"
+        className="triage-card-reveal rounded-[14px] border-[1.5px] p-4 sm:p-5"
         style={{
           backgroundColor: uStyle.cardBg,
           borderColor: uStyle.border,
@@ -202,7 +249,9 @@ export function TriageResultPanel({
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span
-            className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-extrabold tracking-wide text-white"
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-extrabold tracking-wide text-white ${
+              triage.urgency.toLowerCase() === 'critical' ? 'vital-critical-pulse' : ''
+            }`}
             style={{ backgroundColor: uStyle.badgeBg }}
           >
             <UrgencyIcon className="h-4 w-4" />
@@ -213,7 +262,7 @@ export function TriageResultPanel({
               className="text-sm font-extrabold"
               style={{ color: uStyle.accentText }}
             >
-              {(top.probability * 100).toFixed(1)}% match
+              <CountUp value={top.probability * 100} decimals={1} suffix="% match" />
             </span>
           )}
         </div>
@@ -348,13 +397,15 @@ export function TriageResultPanel({
 
       {/* 2. NEWS2 Early Warning Card */}
       {triage.news2 && triage.news2.has_vitals && (
-        <News2Card news2={triage.news2} />
+        <div className="triage-card-reveal">
+          <News2Card news2={triage.news2} />
+        </div>
       )}
 
       {/* 3. Contraindications & Demographic Alerts */}
       {(triage.contraindications.length > 0 ||
         triage.demographic_alerts.length > 0) && (
-        <div className="space-y-2">
+        <div className="triage-card-reveal space-y-2">
           {triage.contraindications.map((msg) => (
             <div
               key={msg}
@@ -388,19 +439,21 @@ export function TriageResultPanel({
 
       {/* 4. Post-triage follow-up refinement */}
       {(result.follow_up_symptoms.length > 0 || absentSymptoms.length > 0) && (
-        <FollowUpQuestionsCard
-          followUps={result.follow_up_symptoms}
-          absentSymptoms={absentSymptoms}
-          symptomDisplayByKey={symptomDisplayByKey}
-          needsNarrowing={needsNarrowing}
-          onAddSymptom={onAddFollowUpSymptom}
-          onMarkAbsent={onMarkSymptomAbsent}
-          onRemoveAbsent={onRemoveAbsentSymptom}
-        />
+        <div className="triage-card-reveal">
+          <FollowUpQuestionsCard
+            followUps={result.follow_up_symptoms}
+            absentSymptoms={absentSymptoms}
+            symptomDisplayByKey={symptomDisplayByKey}
+            needsNarrowing={needsNarrowing}
+            onAddSymptom={onAddFollowUpSymptom}
+            onMarkAbsent={onMarkSymptomAbsent}
+            onRemoveAbsent={onRemoveAbsentSymptom}
+          />
+        </div>
       )}
 
       {/* 5. Top Differential Possibilities */}
-      <section className="vital-card p-3.5 sm:p-5">
+      <section className="triage-card-reveal vital-card p-3.5 sm:p-5">
         <h3 className="text-sm font-bold">Top Differential Possibilities</h3>
         {result.primary_reasoning && (
           <p
@@ -440,7 +493,8 @@ export function TriageResultPanel({
                       color: isPrimary ? 'var(--primary)' : 'var(--text-muted)',
                     }}
                   >
-                    {pct.toFixed(1)}% · {cand.base_urgency}
+                    <CountUp value={pct} decimals={1} suffix="%" duration={0.6} /> ·{' '}
+                    {cand.base_urgency}
                   </span>
                 </div>
 
@@ -450,10 +504,11 @@ export function TriageResultPanel({
                   style={{ backgroundColor: 'var(--surface-container)' }}
                 >
                   <div
-                    className="h-full rounded-full transition-all duration-500 ease-out"
+                    className="prob-bar-fill h-full rounded-full"
                     style={{
                       width: `${pct}%`,
                       backgroundColor: isPrimary ? 'var(--primary)' : 'var(--secondary)',
+                      transformOrigin: 'left center',
                     }}
                   />
                 </div>
@@ -528,7 +583,7 @@ export function TriageResultPanel({
       {/* 6. Collapsible Alternative Causes */}
       {(result.alternative_causes.length > 0 ||
         result.symptom_causes.length > 0) && (
-        <section className="vital-card overflow-hidden">
+        <section className="triage-card-reveal vital-card overflow-hidden">
           <button
             type="button"
             onClick={() => setShowOtherCauses((p) => !p)}
@@ -544,9 +599,9 @@ export function TriageResultPanel({
               style={{ color: 'var(--text-muted)' }}
             />
           </button>
-          {showOtherCauses && (
+          <Collapsible open={showOtherCauses}>
             <div
-              className="animate-fade-up space-y-3 border-t px-4 py-3.5 text-xs"
+              className="space-y-3 border-t px-4 py-3.5 text-xs"
               style={{ borderColor: 'var(--border)' }}
             >
               {result.alternative_causes.length > 0 && (
@@ -588,12 +643,12 @@ export function TriageResultPanel({
                 </div>
               )}
             </div>
-          )}
+          </Collapsible>
         </section>
       )}
 
       {/* 7. Collapsible Rule Logic & Symptom Weights */}
-      <section className="vital-card overflow-hidden">
+      <section className="triage-card-reveal vital-card overflow-hidden">
         <button
           type="button"
           onClick={() => setShowRuleLogic((p) => !p)}
@@ -610,9 +665,9 @@ export function TriageResultPanel({
             style={{ color: 'var(--text-muted)' }}
           />
         </button>
-        {showRuleLogic && (
+        <Collapsible open={showRuleLogic}>
           <div
-            className="animate-fade-up space-y-3 border-t px-4 py-3.5 text-xs"
+            className="space-y-3 border-t px-4 py-3.5 text-xs"
             style={{ borderColor: 'var(--border)' }}
           >
             {result.symptom_contributions.length > 0 && (
@@ -664,7 +719,7 @@ export function TriageResultPanel({
               </div>
             </div>
           </div>
-        )}
+        </Collapsible>
       </section>
 
       <p
@@ -703,7 +758,7 @@ function News2Card({ news2 }: { news2: News2Summary }) {
             borderColor: `color-mix(in srgb, ${accent} 45%, transparent)`,
           }}
         >
-          NEWS2 SCORE: {news2.score}
+          NEWS2 SCORE: <CountUp value={news2.score} decimals={0} duration={0.55} />
         </span>
         <span className="text-sm font-bold">{news2.risk_level}</span>
       </div>
@@ -757,9 +812,32 @@ function FollowUpQuestionsCard({
   footerAction,
 }: FollowUpQuestionsCardProps) {
   const [showAll, setShowAll] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
   const defaultLimit = needsNarrowing ? 4 : 2;
   const visible = showAll ? followUps.slice(0, 5) : followUps.slice(0, defaultLimit);
   const hasMore = followUps.length > defaultLimit;
+  const listKey = visible.map((f) => f.symptom).join(',');
+
+  useGSAP(
+    () => {
+      if (!listRef.current || prefersReducedMotion()) return;
+      const items = listRef.current.querySelectorAll('.followup-item');
+      if (items.length === 0) return;
+      gsap.fromTo(
+        items,
+        { opacity: 0, x: -10 },
+        {
+          opacity: 1,
+          x: 0,
+          duration: 0.28,
+          stagger: 0.05,
+          ease: 'power2.out',
+          clearProps: 'transform',
+        },
+      );
+    },
+    { scope: listRef, dependencies: [listKey, showAll] },
+  );
 
   return (
     <section
@@ -815,11 +893,11 @@ function FollowUpQuestionsCard({
       </p>
 
       {visible.length > 0 && (
-        <div className="mt-3 space-y-2">
+        <div ref={listRef} className="mt-3 space-y-2">
           {visible.map((f) => (
             <div
               key={f.symptom}
-              className="flex flex-col gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between"
+              className="followup-item flex flex-col gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between"
               style={{
                 backgroundColor: 'var(--surface-low)',
                 borderColor: 'var(--border)',

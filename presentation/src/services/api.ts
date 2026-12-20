@@ -124,12 +124,12 @@ export class VitalApiClient {
   }
 
   async fetchHealth(): Promise<HealthResponse> {
-    const res = await fetchWithTimeout(this.url('/health'), {}, 6000);
+    const res = await fetchWithTimeout(this.url('/health'), {}, 45000);
     return this.expectJson<HealthResponse>(res, 'Health check failed');
   }
 
   async fetchSymptoms(): Promise<SymptomItem[]> {
-    const res = await fetchWithTimeout(this.url('/symptoms'), {}, 6000);
+    const res = await fetchWithTimeout(this.url('/symptoms'), {}, 30000);
     const data = await this.expectJson<SymptomsResponse>(
       res,
       'Unable to load symptom catalog',

@@ -263,6 +263,19 @@ export default function App() {
     void loadInitialCatalog(apiClient);
   }, [apiClient, loadInitialCatalog]);
 
+  // Keep hosted backend awake while an active browser tab is open
+  useEffect(() => {
+    if (!connected) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void apiClient.fetchHealth().catch(() => {
+          // Silent keep-alive failure; user sees errors on explicit actions
+        });
+      }
+    }, 10 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [apiClient, connected]);
+
   const refreshLiveFollowUps = useCallback(
     async (nextSelected: string[], nextAbsent: string[]) => {
       if (!connected || nextSelected.length === 0) {

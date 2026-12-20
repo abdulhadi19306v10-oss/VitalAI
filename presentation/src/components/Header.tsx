@@ -1,8 +1,10 @@
-import { History, Hospital, Moon, Settings, Sun } from 'lucide-react';
+import { Download, History, Hospital, Moon, Settings, Sun } from 'lucide-react';
 
 interface HeaderProps {
   historyCount: number;
   isDark: boolean;
+  showDownload?: boolean;
+  onOpenDownload?: () => void;
   onOpenHistory: () => void;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
@@ -11,6 +13,8 @@ interface HeaderProps {
 export function Header({
   historyCount,
   isDark,
+  showDownload,
+  onOpenDownload,
   onOpenHistory,
   onToggleTheme,
   onOpenSettings,
@@ -40,6 +44,24 @@ export function Header({
         </div>
 
         <nav className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {showDownload && onOpenDownload && (
+            <button
+              type="button"
+              onClick={onOpenDownload}
+              title="Download Windows & Android App"
+              aria-label="Download App"
+              className="vital-press inline-flex h-9 items-center gap-1.5 rounded-lg border px-2 text-xs font-semibold hover:opacity-90 sm:px-3"
+              style={{
+                backgroundColor: 'var(--primary-container)',
+                borderColor: 'color-mix(in srgb, var(--primary) 30%, transparent)',
+                color: 'var(--primary-on-container)',
+              }}
+            >
+              <Download className="h-[16px] w-[16px]" />
+              <span className="hidden sm:inline">Download</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenHistory}

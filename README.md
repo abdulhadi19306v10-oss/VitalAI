@@ -1,6 +1,9 @@
 # VitalAI: Intelligent Disease Prediction & Clinical Triage System
 
-VitalAI is a dual-AI medical decision-support application built for the **AI Lab Project**, demonstrating the meaningful integration of **Machine Learning (Self-Written Multinomial Naive Bayes)** and **Logic-Based Reasoning (Forward-Chaining First-Order Logic Expert System)** behind a **FastAPI** backend and a responsive **React + Vite + TypeScript + Tailwind CSS** clinical PWA for both PC and mobile.
+VitalAI is a dual-AI medical decision-support application built for the **AI Lab Project**, demonstrating the meaningful integration of **Machine Learning (Self-Written Multinomial Naive Bayes)** and **Logic-Based Reasoning (Forward-Chaining First-Order Logic Expert System)** behind a **FastAPI** backend and a responsive **React + Vite + TypeScript + Tailwind CSS + GSAP** clinical app for Web/PWA, Windows Desktop (Tauri v2), and Android (Capacitor).
+
+- **Live Backend API (Render):** `https://vitalai-i5fb.onrender.com` (`/health`, `/docs`)
+- **Frontend Hosting (Cloudflare Workers):** Static SPA served via `presentation/wrangler.jsonc` with a 10-minute Cron keep-alive trigger in `presentation/worker.ts`
 
 > **Medical Disclaimer:** VitalAI is an academic clinical decision-support prototype. It does not provide medical advice and does not replace evaluation by a licensed physician.
 
@@ -68,6 +71,11 @@ VitalAI/
 │   ├── package.json
 │   ├── tsconfig.json
 │   ├── vite.config.ts
+│   ├── wrangler.jsonc             # Cloudflare Workers static assets + 10-min cron
+│   ├── worker.ts                  # Edge SPA handler + Render keep-alive ping
+│   ├── capacitor.config.ts        # Android mobile wrapper config
+│   ├── android/                   # Capacitor Android project (app-debug.apk)
+│   ├── src-tauri/                 # Tauri v2 Windows desktop project (.exe)
 │   ├── public/
 │   │   ├── favicon.svg
 │   │   └── manifest.webmanifest
@@ -99,7 +107,7 @@ VitalAI/
 │   ├── ml/
 │   │   ├── symptom_aliases.py     # Clinical synonym, US/UK spelling, body-system groups & alias map
 │   │   ├── symptom_parser.py      # Free-text / optional LLM translator + local negation fallback
-│   │   ├── voice_transcriber.py   # Offline Whisper STT with Gemini audio fallback
+│   │   ├── voice_transcriber.py   # Gemini Audio API speech-to-text transcriber
 │   │   ├── naive_bayes.py         # Self-written NumPy Multinomial & Bernoulli Naive Bayes
 │   │   ├── knn_baseline.py        # Self-written NumPy Cosine-Similarity KNN baseline
 │   │   ├── evaluate_model.py      # Alpha sweep, deduplicated CV, dropout stress tests, plots
@@ -163,14 +171,14 @@ npm run dev
 
 # Native Windows Desktop App (Tauri v2 — Rust + WebView2)
 npm run desktop:dev
-npm run desktop:build
+$env:VITE_API_URL="https://vitalai-i5fb.onrender.com"; npx tauri build --no-bundle
 
 # Native Android Mobile App (Capacitor)
-npm run mobile:sync
-npm run mobile:apk
+$env:VITE_API_URL="https://vitalai-i5fb.onrender.com"; npm run build; npx cap copy android
+cd android; .\gradlew.bat assembleDebug
 # or open in Android Studio: npm run mobile:open
 ```
-*(On an Android Emulator, the app automatically defaults to `http://10.0.2.2:8000`; on a physical phone over Wi-Fi, set the API URL in Settings to `http://<your-PC-LAN-IP>:8000`.)*
+*(In Android Emulator, default API URL is `http://10.0.2.2:8000` unless `VITE_API_URL` is baked in at build time. When built with `VITE_API_URL`, the APK and `.exe` connect directly to the live Render backend from any network.)*
 
 ---
 

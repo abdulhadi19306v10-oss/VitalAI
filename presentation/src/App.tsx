@@ -11,6 +11,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ClinicalContextPanel } from './components/ClinicalContextPanel';
+import { DownloadModal } from './components/DownloadModal';
 import { ExportDocxModal } from './components/ExportDocxModal';
 import { Header } from './components/Header';
 import { HistoryDrawer } from './components/HistoryDrawer';
@@ -42,6 +43,16 @@ import {
 
 const STORAGE_API_URL = 'vitalai_api_url';
 const STORAGE_THEME = 'vitalai_theme';
+
+function isNativeShell(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (
+    window as unknown as {
+      Capacitor?: { isNativePlatform?: () => boolean };
+    }
+  ).Capacitor;
+  return cap?.isNativePlatform?.() === true || '__TAURI_INTERNALS__' in window;
+}
 
 function getDefaultApiUrl(): string {
   const envUrl = import.meta.env.VITE_API_URL;
@@ -109,10 +120,12 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [mobileTab, setMobileTab] = useState<0 | 1>(0);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const nativeShell = useMemo(() => isNativeShell(), []);
 
   const followUpSeqRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
@@ -212,6 +225,7 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setDownloadOpen(false);
         setHistoryOpen(false);
         setSettingsOpen(false);
         setExportModalOpen(false);
@@ -628,6 +642,8 @@ export default function App() {
       <Header
         historyCount={savedHistory.length}
         isDark={isDark}
+        showDownload={!nativeShell}
+        onOpenDownload={() => setDownloadOpen(true)}
         onOpenHistory={() => {
           setHistoryOpen(true);
           if (connected) void loadPersistentHistory(apiClient);
@@ -916,6 +932,8 @@ export default function App() {
       </nav>
 
       {/* Slide-over drawer & modals */}
+      <DownloadModal open={downloadOpen} onClose={() => setDownloadOpen(false)} />
+
       <HistoryDrawer
         open={historyOpen}
         records={savedHistory}

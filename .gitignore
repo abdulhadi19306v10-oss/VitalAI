@@ -32,6 +32,7 @@ presentation/android/app/build/
 presentation/android/.gradle/
 presentation/android/local.properties
 presentation/android/build/
+releases/
 *.local
 *.tsbuildinfo
 

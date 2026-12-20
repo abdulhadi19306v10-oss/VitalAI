@@ -1,1 +1,0 @@
-"""VitalAI backend package."""

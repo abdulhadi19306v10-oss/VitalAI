@@ -7,15 +7,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from backend.ml.data_loader import load_dataset
-from backend.ml.evaluate_model import run_full_evaluation
-from backend.ml.knn_baseline import CosineKNNClassifier
-from backend.ml.naive_bayes import (
+from data.data_loader import load_dataset
+from domain.ml.evaluate_model import run_full_evaluation
+from domain.ml.knn_baseline import CosineKNNClassifier
+from domain.ml.naive_bayes import (
     BernoulliNaiveBayes,
     MultinomialNaiveBayes,
     _BaseNaiveBayes,
 )
-from backend.ml.train_model import train_and_save
+from domain.ml.train_model import train_and_save
 
 FIXTURE_CSV = Path(__file__).parent / "fixtures" / "mini_disease_dataset.csv"
 

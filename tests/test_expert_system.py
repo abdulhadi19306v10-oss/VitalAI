@@ -8,12 +8,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from backend.logic.expert_system import ClinicalContext, TriageExpertSystem
-from backend.logic.knowledge_base import DISEASE_KB
-from backend.logic.news2 import compute_news2
-from backend.ml.naive_bayes import PredictionAnalysis, _BaseNaiveBayes
+from domain.logic.expert_system import ClinicalContext, TriageExpertSystem
+from domain.logic.knowledge_base import DISEASE_KB
+from domain.logic.news2 import compute_news2
+from domain.ml.naive_bayes import PredictionAnalysis, _BaseNaiveBayes
 
-ARTIFACT_DIR = Path("backend/artifacts")
+ARTIFACT_DIR = Path("data/artifacts")
 
 
 def _make_analysis(

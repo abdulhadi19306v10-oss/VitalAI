@@ -7,12 +7,12 @@ from pathlib import Path
 
 import httpx
 
-from backend.ml.symptom_parser import (
+from domain.ml.symptom_parser import (
     parse_symptoms_locally,
     parse_symptoms_smart,
 )
 
-META_PATH = Path("backend/artifacts/nb_model_meta.json")
+META_PATH = Path("data/artifacts/nb_model_meta.json")
 FEATURES = json.loads(META_PATH.read_text(encoding="utf-8"))["feature_names"]
 
 

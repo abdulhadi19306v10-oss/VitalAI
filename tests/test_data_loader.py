@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from backend.ml.data_loader import (
+from data.data_loader import (
     DatasetValidationError,
     deduplicate_patterns,
     format_symptom_display,
@@ -15,7 +15,7 @@ from backend.ml.data_loader import (
     normalize_symptom_key,
     stratified_kfold_indices,
 )
-from backend.ml.symptom_aliases import (
+from domain.ml.symptom_aliases import (
     CANONICAL_SYNONYMS,
     DISPLAY_NAME_OVERRIDES,
     SYMPTOM_ALIASES,
@@ -90,7 +90,7 @@ def test_merges_pandas_duplicate_suffix_columns(tmp_path: Path) -> None:
 def test_symptom_aliases_are_valid_and_conflict_free() -> None:
     import json
 
-    meta_path = Path("backend/artifacts/nb_model_meta.json")
+    meta_path = Path("data/artifacts/nb_model_meta.json")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     features = set(meta["feature_names"])
 

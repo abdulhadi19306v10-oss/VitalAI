@@ -19,29 +19,21 @@ htmlcov/
 !.env.example
 
 # Runtime consultation history
-data/consultation_history.json
+data/storage/consultation_history.json
 
-# Flutter / Dart / Mobile / Desktop build artifacts
-.dart_tool/
-**/.dart_tool/
-.flutter-plugins
-.flutter-plugins-dependencies
-.pub-cache/
-.pub/
-build/
-**/build/
-**/windows/flutter/ephemeral/
-**/linux/flutter/ephemeral/
-**/macos/Flutter/ephemeral/
-**/ios/Flutter/ephemeral/
-**/android/.gradle/
-**/android/local.properties
-**/android/app/debug/
-**/android/app/profile/
-**/android/app/release/
-*.iml
-.idea/
-**/.idea/
+# Node / Vite / React / Tauri / Capacitor Android build artifacts
+node_modules/
+**/node_modules/
+presentation/dist/
+presentation/.vite/
+presentation/src-tauri/target/
+presentation/src-tauri/gen/
+presentation/android/app/build/
+presentation/android/.gradle/
+presentation/android/local.properties
+presentation/android/build/
+*.local
+*.tsbuildinfo
 
 # OS & Editor files
 .DS_Store

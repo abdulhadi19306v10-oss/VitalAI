@@ -105,7 +105,7 @@ export class VoiceDictationController {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       callbacks.onError(
-        'Live voice is not supported in this browser. Switch to Offline Voice mode.',
+        'Live voice is not supported in this browser. Switch to Gemini Voice mode.',
       );
       return;
     }
@@ -149,9 +149,9 @@ export class VoiceDictationController {
           'Microphone permission denied. Allow microphone access in browser settings.',
         );
       } else if (code === 'network') {
-        callbacks.onError('Live voice needs internet — switch to Offline Voice mode.');
+        callbacks.onError('Live voice needs internet — switch to Gemini Voice mode.');
       } else if (code !== 'aborted' && code !== 'no-speech') {
-        callbacks.onError(`Voice capture error (${code}). Try Offline Voice mode.`);
+        callbacks.onError(`Voice capture error (${code}). Try Gemini Voice mode.`);
       }
     };
 
@@ -169,7 +169,7 @@ export class VoiceDictationController {
       rec.start();
     } catch {
       this.liveActive = false;
-      callbacks.onError('Could not start live voice recognition. Try Offline Voice mode.');
+      callbacks.onError('Could not start live voice recognition. Try Gemini Voice mode.');
     }
   }
 

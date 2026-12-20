@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import threading
 import time
-from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -54,11 +51,7 @@ from domain.ml.symptom_aliases import (
     get_symptom_description,
 )
 from domain.ml.symptom_parser import parse_symptoms_smart, resolve_llm_config
-from domain.ml.voice_transcriber import (
-    is_local_stt_available,
-    prewarm_cached_whisper_model,
-    transcribe_audio_bytes,
-)
+from domain.ml.voice_transcriber import transcribe_audio_bytes
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -159,16 +152,6 @@ def create_app(
     resolved_history = history_file or DEFAULT_HISTORY_FILE
     runtime = _RuntimeContainer(resolved_dir, resolved_history)
 
-    @asynccontextmanager
-    async def lifespan(_app: FastAPI):
-        if is_local_stt_available() and not os.getenv("PYTEST_CURRENT_TEST"):
-            threading.Thread(
-                target=prewarm_cached_whisper_model,
-                name="whisper-prewarm",
-                daemon=True,
-            ).start()
-        yield
-
     service = FastAPI(
         title="VitalAI: Intelligent Disease Prediction & Triage API",
         version="2.0.0",
@@ -177,7 +160,6 @@ def create_app(
             "Naive Bayes classifier with a 17-rule Forward-Chaining First-Order Logic "
             "Expert System, quick blood pressure & medical history intake, and persistent consultation history."
         ),
-        lifespan=lifespan,
     )
 
     service.add_middleware(
@@ -204,7 +186,7 @@ def create_app(
             llm_translator_configured=provider is not None,
             llm_provider=provider,
             llm_model=llm_model,
-            local_stt_available=is_local_stt_available(),
+            local_stt_available=False,
         )
 
     def _make_symptom_item(key: str) -> SymptomItem:

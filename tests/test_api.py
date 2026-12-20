@@ -281,9 +281,9 @@ def test_transcribe_endpoint_validates_empty_and_returns_sentence(monkeypatch) -
         "application.app.transcribe_audio_bytes",
         lambda audio_bytes, **kwargs: TranscriptionResult(
             transcript="I have chest pain and shortness of breath.",
-            mode="faster_whisper:base.en",
+            mode="gemini_audio:gemini-flash-lite-latest",
             language="en",
-            note="Transcribed offline using faster-whisper (base.en, CPU INT8).",
+            note="Transcribed via Gemini Audio (gemini-flash-lite-latest).",
         ),
     )
 
@@ -295,7 +295,7 @@ def test_transcribe_endpoint_validates_empty_and_returns_sentence(monkeypatch) -
     assert ok_resp.status_code == 200
     body = ok_resp.json()
     assert body["transcript"] == "I have chest pain and shortness of breath."
-    assert body["mode"] == "faster_whisper:base.en"
+    assert body["mode"] == "gemini_audio:gemini-flash-lite-latest"
 
 
 def test_single_symptom_chest_pain_calibration_and_negative_evidence() -> None:
@@ -384,39 +384,19 @@ def test_suggest_followups_endpoint_pre_triage_and_validation() -> None:
     )
 
 
-def test_voice_transcriber_mime_resolution_vad_retry_and_empty_fallback(
+def test_voice_transcriber_mime_resolution_and_gemini_audio(
     monkeypatch,
 ) -> None:
-    from types import SimpleNamespace
+    import pytest
     from domain.ml import voice_transcriber as vt
 
-    # 1. Generic octet-stream from Flutter MultipartFile resolves to audio/mp4 for .m4a
+    # 1. Generic octet-stream resolves to audio/mp4 for .m4a
     assert vt._resolve_audio_mime_type("recording.m4a", "application/octet-stream") == "audio/mp4"
     assert vt._resolve_audio_mime_type("clip.wav", "") == "audio/wav"
     assert vt._resolve_audio_mime_type("voice.webm", "audio/webm;codecs=opus") == "audio/webm"
 
-    # 2. If Silero VAD strips soft mobile audio, faster-whisper retries once with vad_filter=False
-    calls: list[bool] = []
-
-    class _FakeWhisper:
-        def transcribe(self, _path: str, **kwargs):
-            vad = bool(kwargs.get("vad_filter", True))
-            calls.append(vad)
-            info = SimpleNamespace(language="en")
-            if vad:
-                return [], info
-            return [SimpleNamespace(text="I have chest pain and sweating")], info
-
-    monkeypatch.setattr(vt, "_get_whisper_model", lambda _size: _FakeWhisper())
-    res = vt._transcribe_with_faster_whisper(b"fake-m4a", ".m4a", "base.en")
-    assert calls == [True, False]
-    assert res.transcript == "I have chest pain and sweating."
-
-    # 3. If faster-whisper still hears nothing on engine='auto', fall back to Gemini Audio with audio/mp4
+    # 2. Calls Gemini Audio directly with resolved MIME type
     captured_mime: list[str] = []
-
-    def _fake_empty_whisper(*_args, **_kwargs):
-        return vt.TranscriptionResult(transcript="", mode="faster_whisper:base.en")
 
     def _fake_gemini(_bytes, mime, _key, **_kwargs):
         captured_mime.append(mime)
@@ -425,8 +405,6 @@ def test_voice_transcriber_mime_resolution_vad_retry_and_empty_fallback(
             mode="gemini_audio:gemini-flash-lite-latest",
         )
 
-    monkeypatch.setattr(vt, "is_local_stt_available", lambda: True)
-    monkeypatch.setattr(vt, "_transcribe_with_faster_whisper", _fake_empty_whisper)
     monkeypatch.setattr(vt, "_transcribe_with_gemini_audio", _fake_gemini)
     monkeypatch.setattr(
         vt,
@@ -434,15 +412,24 @@ def test_voice_transcriber_mime_resolution_vad_retry_and_empty_fallback(
         lambda _prov, _key=None: ("gemini", "fake-key", None, "gemini-flash-lite-latest"),
     )
 
-    fallback_res = vt.transcribe_audio_bytes(
+    res = vt.transcribe_audio_bytes(
         b"fake-m4a",
         filename="recording.m4a",
         mime_type="application/octet-stream",
         engine="auto",
     )
     assert captured_mime == ["audio/mp4"]
-    assert fallback_res.transcript == "High fever and cough."
-    assert fallback_res.mode.startswith("gemini_audio:")
+    assert res.transcript == "High fever and cough."
+    assert res.mode.startswith("gemini_audio:")
+
+    # 3. Missing Gemini API key raises a clear RuntimeError
+    monkeypatch.setattr(
+        vt,
+        "resolve_llm_config",
+        lambda _prov, _key=None: (None, None, None, None),
+    )
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        vt.transcribe_audio_bytes(b"fake-m4a", filename="recording.m4a")
 
 
 def test_export_docx_shows_bp_category_and_medical_history_snapshot() -> None:

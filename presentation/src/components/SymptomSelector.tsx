@@ -370,7 +370,7 @@ export function SymptomSelector({
             setVoiceStatus(null);
           } else {
             setVoiceStatus(
-              'No speech detected. Try again or switch to Offline Voice.',
+              'No speech detected. Try again or switch to Gemini Voice.',
             );
           }
         },
@@ -590,7 +590,7 @@ export function SymptomSelector({
                     : 'var(--text-muted)',
               }}
             >
-              Offline Voice
+              Gemini Voice
             </button>
           </>
         )}

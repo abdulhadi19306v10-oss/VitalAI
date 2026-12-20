@@ -200,7 +200,9 @@ export function HistoryDrawer({
                       style={{ color: 'var(--primary)' }}
                     >
                       {rec.primary_disease} · {rec.symptoms.length} symptom(s)
-                      {hasAnyVitals(rec.vitals) ? ` · NEWS2 ${rec.news2_score}` : ''}
+                      {hasAnyVitals(rec.vitals)
+                        ? ` · BP ${rec.vitals?.bp_sys ?? '--'}/${rec.vitals?.bp_dia ?? '--'}`
+                        : ''}
                     </p>
                     <p
                       className="mt-0.5 text-[11px]"

@@ -42,12 +42,8 @@ export interface ParseSymptomsResponse {
 }
 
 export interface VitalsInput {
-  hr?: number | null;
   bp_sys?: number | null;
   bp_dia?: number | null;
-  spo2?: number | null;
-  temp?: number | null;
-  rr?: number | null;
 }
 
 export interface DemographicsInput {
@@ -70,16 +66,6 @@ export interface ClinicalIntakeData {
   chronology: ChronologyInput;
   allergies: string[];
   contraindications: string[];
-}
-
-export interface News2Summary {
-  score: number;
-  risk_level: string;
-  tier: 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL' | string;
-  alerts: string[];
-  has_vitals: boolean;
-  has_red_score: boolean;
-  parameter_scores: Record<string, number>;
 }
 
 export interface DiseaseCandidate {
@@ -148,7 +134,6 @@ export interface TriageOutcome {
   precautions: string[];
   warnings: string[];
   differential_alert: boolean;
-  news2: News2Summary | null;
   demographic_alerts: string[];
   contraindications: string[];
 }
@@ -190,8 +175,6 @@ export interface SavedConsultationRecord {
   chronology: ChronologyInput | null;
   allergies: string[];
   contraindications: string[];
-  news2_score: number;
-  news2_tier: string;
 }
 
 export interface SessionConsultationEntry {
@@ -258,14 +241,7 @@ export function createEmptyIntake(): ClinicalIntakeData {
 
 export function hasAnyVitals(vitals: VitalsInput | null | undefined): boolean {
   if (!vitals) return false;
-  return (
-    vitals.hr != null ||
-    vitals.bp_sys != null ||
-    vitals.bp_dia != null ||
-    vitals.spo2 != null ||
-    vitals.temp != null ||
-    vitals.rr != null
-  );
+  return vitals.bp_sys != null || vitals.bp_dia != null;
 }
 
 export function hasClinicalDemographics(demo: DemographicsInput | null | undefined): boolean {

@@ -3,22 +3,18 @@ import gsap from 'gsap';
 import {
   ChevronDown,
   Clock,
-  HeartPulse,
   Shield,
   SlidersHorizontal,
   User,
-  X,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import {
   countActiveIntakeSections,
-  hasAnyVitals,
   hasClinicalDemographics,
   hasCustomChronology,
   type ClinicalIntakeData,
 } from '../types/triage';
-import { computeNews2Preview } from '../utils/news2';
 import { Collapsible, prefersReducedMotion } from './MotionPrimitives';
 
 interface ClinicalContextPanelProps {
@@ -46,16 +42,65 @@ const CONTRA_OPTIONS: Array<[string, string, boolean]> = [
   ['peptic_ulcer', 'Peptic Ulcer Disease', false],
 ];
 
-function newsTierAccent(tier: string): string {
-  switch (tier.toUpperCase()) {
-    case 'CRITICAL':
-      return '#ef4444';
-    case 'HIGH':
-      return '#f59e0b';
-    case 'MODERATE':
-      return 'var(--secondary)';
+interface BpPreset {
+  id: string;
+  label: string;
+  sys: number | null;
+  dia: number | null;
+  tone: 'neutral' | 'ok' | 'warn' | 'danger';
+}
+
+const BP_PRESETS: BpPreset[] = [
+  { id: 'none', label: 'Not Checked', sys: null, dia: null, tone: 'neutral' },
+  { id: 'low', label: 'Low (<90/60)', sys: 88, dia: 58, tone: 'danger' },
+  { id: 'normal', label: 'Normal (~120/80)', sys: 120, dia: 80, tone: 'ok' },
+  { id: 'elevated', label: 'Elevated (~135/85)', sys: 135, dia: 85, tone: 'warn' },
+  { id: 'high', label: 'High (~155/95)', sys: 155, dia: 95, tone: 'danger' },
+  { id: 'crisis', label: 'Very High (185/115)', sys: 185, dia: 115, tone: 'danger' },
+];
+
+function detectActiveBpPreset(sys?: number | null, dia?: number | null): string {
+  if (sys == null && dia == null) return 'none';
+  if ((sys != null && sys >= 180) || (dia != null && dia >= 110)) return 'crisis';
+  if ((sys != null && sys >= 140) || (dia != null && dia >= 90)) return 'high';
+  if ((sys != null && sys >= 125) || (dia != null && dia >= 83)) return 'elevated';
+  if ((sys != null && sys < 95) || (dia != null && dia < 62)) return 'low';
+  return 'normal';
+}
+
+function bpPresetStyle(tone: BpPreset['tone'], active: boolean): React.CSSProperties {
+  if (!active) {
+    return {
+      borderColor: 'var(--border)',
+      backgroundColor: 'var(--surface-low)',
+      color: 'var(--text)',
+    };
+  }
+  switch (tone) {
+    case 'ok':
+      return {
+        borderColor: 'var(--ok-border)',
+        backgroundColor: 'var(--ok-bg)',
+        color: 'var(--ok)',
+      };
+    case 'warn':
+      return {
+        borderColor: 'var(--warn-border)',
+        backgroundColor: 'var(--warn-bg)',
+        color: 'var(--warn)',
+      };
+    case 'danger':
+      return {
+        borderColor: 'var(--danger)',
+        backgroundColor: 'var(--danger-bg)',
+        color: 'var(--danger-text)',
+      };
     default:
-      return '#10b981';
+      return {
+        borderColor: 'var(--primary)',
+        backgroundColor: 'var(--primary-container)',
+        color: 'var(--primary-on-container)',
+      };
   }
 }
 
@@ -71,11 +116,8 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
   const [activeTab, setActiveTab] = useState<number>(0);
   const prevTabRef = useRef<number>(0);
   const tabContentRef = useRef<HTMLDivElement>(null);
-  const newsPillRef = useRef<HTMLSpanElement>(null);
 
-  const newsPreview = computeNews2Preview(value.vitals);
   const activeCount = countActiveIntakeSections(value);
-  const accent = newsTierAccent(newsPreview.tier);
 
   const selectTab = (next: number) => {
     prevTabRef.current = activeTab;
@@ -95,25 +137,7 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
     { dependencies: [activeTab, expanded] },
   );
 
-  useGSAP(
-    () => {
-      if (!newsPreview.has_vitals || !newsPillRef.current || prefersReducedMotion()) return;
-      gsap.fromTo(
-        newsPillRef.current,
-        { scale: 0.88 },
-        { scale: 1, duration: 0.28, ease: 'back.out(2)', clearProps: 'transform' },
-      );
-    },
-    { dependencies: [newsPreview.score, newsPreview.tier, newsPreview.has_vitals] },
-  );
-
   const tabs = [
-    {
-      label: 'Vitals & NEWS2',
-      shortLabel: 'Vitals',
-      icon: HeartPulse,
-      hasData: hasAnyVitals(value.vitals),
-    },
     {
       label: 'Demographics',
       shortLabel: 'Demographics',
@@ -134,20 +158,6 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
     },
   ];
 
-  const updateVital = (key: keyof ClinicalIntakeData['vitals'], raw: string) => {
-    onChange({
-      ...value,
-      vitals: {
-        ...value.vitals,
-        [key]: parseOptionalNumber(raw),
-      },
-    });
-  };
-
-  const clearVitals = () => {
-    onChange({ ...value, vitals: {} });
-  };
-
   const toggleComorbidity = (key: string) => {
     const exists = value.demographics.comorbidities.includes(key);
     const next = exists
@@ -167,6 +177,68 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
     onChange({ ...value, [listKey]: next });
   };
 
+  const activeBpPreset = detectActiveBpPreset(value.vitals.bp_sys, value.vitals.bp_dia);
+  const hasAnyHistory =
+    value.demographics.comorbidities.length > 0 ||
+    value.demographics.pregnancy ||
+    value.demographics.smoking === 'active' ||
+    value.allergies.length > 0 ||
+    value.contraindications.length > 0;
+
+  const setBpPreset = (preset: BpPreset) => {
+    onChange({
+      ...value,
+      vitals: {
+        ...value.vitals,
+        bp_sys: preset.sys,
+        bp_dia: preset.dia,
+      },
+    });
+  };
+
+  const clearMedicalHistory = () => {
+    onChange({
+      ...value,
+      demographics: {
+        ...value.demographics,
+        comorbidities: [],
+        pregnancy: false,
+        smoking: value.demographics.smoking === 'active' ? 'never' : value.demographics.smoking,
+      },
+      allergies: [],
+      contraindications: [],
+    });
+  };
+
+  const quickHistoryChipStyle = (active: boolean, tone: 'primary' | 'warn' | 'danger' = 'primary'): React.CSSProperties => {
+    if (!active) {
+      return {
+        borderColor: 'var(--border)',
+        backgroundColor: 'var(--surface-low)',
+        color: 'var(--text)',
+      };
+    }
+    if (tone === 'danger') {
+      return {
+        borderColor: 'var(--danger)',
+        backgroundColor: 'var(--danger-bg)',
+        color: 'var(--danger-text)',
+      };
+    }
+    if (tone === 'warn') {
+      return {
+        borderColor: '#f59e0b',
+        backgroundColor: 'rgba(245, 158, 11, 0.18)',
+        color: 'var(--warn)',
+      };
+    }
+    return {
+      borderColor: 'var(--primary)',
+      backgroundColor: 'var(--primary-container)',
+      color: 'var(--primary-on-container)',
+    };
+  };
+
   return (
     <section className="vital-card overflow-hidden">
       {/* Header strip */}
@@ -181,19 +253,6 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
             <span className="sm:hidden">Bedside Context</span>
             <span className="hidden sm:inline">Bedside Clinical Context</span>
           </span>
-          {newsPreview.has_vitals && (
-            <span
-              ref={newsPillRef}
-              className="tabular-nums inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-bold"
-              style={{
-                color: accent,
-                backgroundColor: `color-mix(in srgb, ${accent} 14%, transparent)`,
-                borderColor: `color-mix(in srgb, ${accent} 42%, transparent)`,
-              }}
-            >
-              NEWS2 {newsPreview.score} ({newsPreview.tier})
-            </span>
-          )}
           {activeCount > 0 && (
             <span
               className="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-bold"
@@ -205,12 +264,12 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
               {activeCount} active
             </span>
           )}
-          {!newsPreview.has_vitals && activeCount === 0 && (
+          {activeCount === 0 && (
             <span
               className="truncate text-xs sm:hidden"
               style={{ color: 'var(--text-muted)' }}
             >
-              Vitals, Age, Allergies
+              Age, Chronology, Safety
             </span>
           )}
         </button>
@@ -267,6 +326,148 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
         </div>
       </div>
 
+      {/* Always-visible 1-tap BP & Medical History quick questions for doctor's bird's-eye snapshot */}
+      <div
+        className="space-y-2.5 border-t px-3.5 py-2.5 sm:px-4"
+        style={{ borderColor: 'var(--border)' }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className="mr-1 shrink-0 text-[11px] font-bold uppercase tracking-wide"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            BP:
+          </span>
+          {BP_PRESETS.map((preset) => {
+            const active = activeBpPreset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setBpPreset(preset)}
+                className="vital-press rounded-lg border px-2 py-1 text-[11.5px] font-semibold"
+                style={bpPresetStyle(preset.tone, active)}
+              >
+                {active && preset.id !== 'none' ? '✓ ' : ''}
+                {preset.label}
+              </button>
+            );
+          })}
+          {(value.vitals.bp_sys != null || value.vitals.bp_dia != null) && (
+            <span
+              className="tabular-nums ml-auto rounded-md px-2 py-0.5 text-[11px] font-bold"
+              style={{
+                backgroundColor: 'var(--surface-container)',
+                color: 'var(--text)',
+              }}
+            >
+              {value.vitals.bp_sys ?? '--'}/{value.vitals.bp_dia ?? '--'} mmHg
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className="mr-1 shrink-0 text-[11px] font-bold uppercase tracking-wide"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            History:
+          </span>
+          <button
+            type="button"
+            onClick={clearMedicalHistory}
+            className="vital-press rounded-lg border px-2 py-1 text-[11.5px] font-semibold"
+            style={quickHistoryChipStyle(!hasAnyHistory, 'primary')}
+          >
+            None
+          </button>
+          {(
+            [
+              ['hypertension', 'High BP (Hypertension)'],
+              ['diabetes', 'Diabetes'],
+              ['coronary_artery_disease', 'Heart Disease'],
+              ['asthma_copd', 'Asthma / COPD'],
+              ['immunocompromised', 'Immunocompromised'],
+            ] as Array<[string, string]>
+          ).map(([key, label]) => {
+            const active = value.demographics.comorbidities.includes(key);
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => toggleComorbidity(key)}
+                className="vital-press rounded-lg border px-2 py-1 text-[11.5px] font-semibold"
+                style={quickHistoryChipStyle(active, 'primary')}
+              >
+                {active ? '✓ ' : ''}
+                {label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...value,
+                demographics: {
+                  ...value.demographics,
+                  pregnancy: !value.demographics.pregnancy,
+                },
+              })
+            }
+            className="vital-press rounded-lg border px-2 py-1 text-[11.5px] font-semibold"
+            style={quickHistoryChipStyle(value.demographics.pregnancy, 'warn')}
+          >
+            {value.demographics.pregnancy ? '✓ ' : ''}
+            Pregnant
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...value,
+                demographics: {
+                  ...value.demographics,
+                  smoking: value.demographics.smoking === 'active' ? 'never' : 'active',
+                },
+              })
+            }
+            className="vital-press rounded-lg border px-2 py-1 text-[11.5px] font-semibold"
+            style={quickHistoryChipStyle(value.demographics.smoking === 'active', 'warn')}
+          >
+            {value.demographics.smoking === 'active' ? '✓ ' : ''}
+            Active Smoker
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleList('allergies', 'aspirin_nsaid')}
+            className="vital-press rounded-lg border px-2 py-1 text-[11.5px] font-semibold"
+            style={quickHistoryChipStyle(value.allergies.includes('aspirin_nsaid'), 'danger')}
+          >
+            {value.allergies.includes('aspirin_nsaid') ? '✓ ' : ''}
+            Aspirin / NSAID Allergy
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleList('allergies', 'penicillin')}
+            className="vital-press rounded-lg border px-2 py-1 text-[11.5px] font-semibold"
+            style={quickHistoryChipStyle(value.allergies.includes('penicillin'), 'danger')}
+          >
+            {value.allergies.includes('penicillin') ? '✓ ' : ''}
+            Penicillin Allergy
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleList('contraindications', 'anticoagulant_use')}
+            className="vital-press rounded-lg border px-2 py-1 text-[11.5px] font-semibold"
+            style={quickHistoryChipStyle(value.contraindications.includes('anticoagulant_use'), 'danger')}
+          >
+            {value.contraindications.includes('anticoagulant_use') ? '✓ ' : ''}
+            Blood Thinners
+          </button>
+        </div>
+      </div>
+
       {/* Collapsible content */}
       <Collapsible open={expanded}>
         <div
@@ -305,91 +506,6 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
 
           <div ref={tabContentRef} className="p-3.5 sm:p-4">
             {activeTab === 0 && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-6">
-                  <VitalField
-                    label="Heart Rate"
-                    placeholder="82"
-                    unit="bpm"
-                    value={value.vitals.hr}
-                    onChange={(v) => updateVital('hr', v)}
-                  />
-                  <VitalField
-                    label="Systolic BP"
-                    placeholder="120"
-                    unit="mmHg"
-                    value={value.vitals.bp_sys}
-                    onChange={(v) => updateVital('bp_sys', v)}
-                  />
-                  <VitalField
-                    label="Diastolic BP"
-                    placeholder="80"
-                    unit="mmHg"
-                    value={value.vitals.bp_dia}
-                    onChange={(v) => updateVital('bp_dia', v)}
-                  />
-                  <VitalField
-                    label="SpO2"
-                    placeholder="98"
-                    unit="%"
-                    value={value.vitals.spo2}
-                    onChange={(v) => updateVital('spo2', v)}
-                  />
-                  <VitalField
-                    label="Temp"
-                    placeholder="37.0"
-                    unit="°C"
-                    step="0.1"
-                    value={value.vitals.temp}
-                    onChange={(v) => updateVital('temp', v)}
-                  />
-                  <VitalField
-                    label="Resp Rate"
-                    placeholder="16"
-                    unit="/min"
-                    value={value.vitals.rr}
-                    onChange={(v) => updateVital('rr', v)}
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div
-                    className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-xs"
-                    style={{
-                      backgroundColor: newsPreview.has_vitals
-                        ? `color-mix(in srgb, ${accent} 12%, transparent)`
-                        : 'var(--surface-low)',
-                      borderColor: newsPreview.has_vitals
-                        ? `color-mix(in srgb, ${accent} 40%, transparent)`
-                        : 'var(--border)',
-                      color: newsPreview.has_vitals ? accent : 'var(--text-muted)',
-                      fontWeight: newsPreview.has_vitals ? 600 : 400,
-                    }}
-                  >
-                    {newsPreview.has_vitals
-                      ? `NEWS2 Score ${newsPreview.score} • ${newsPreview.risk_level}${
-                          newsPreview.alerts.length > 0
-                            ? ` — ${newsPreview.alerts.join(', ')}`
-                            : ''
-                        }`
-                      : 'Enter bedside vitals to compute continuous NEWS2 early-warning risk & FOL shock escalation.'}
-                  </div>
-                  {newsPreview.has_vitals && (
-                    <button
-                      type="button"
-                      onClick={clearVitals}
-                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition hover:bg-[var(--surface-container)]"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      Clear
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {activeTab === 1 && (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-4">
                   <label className="block space-y-1">
@@ -547,7 +663,7 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
               </div>
             )}
 
-            {activeTab === 2 && (
+            {activeTab === 1 && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block space-y-1">
                   <span
@@ -597,7 +713,7 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
               </div>
             )}
 
-            {activeTab === 3 && (
+            {activeTab === 2 && (
               <div className="space-y-3">
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                   Documented allergies &amp; contraindications are audited by FOL Rule
@@ -673,48 +789,5 @@ export function ClinicalContextPanel({ value, onChange }: ClinicalContextPanelPr
         </div>
       </Collapsible>
     </section>
-  );
-}
-
-interface VitalFieldProps {
-  label: string;
-  placeholder: string;
-  unit: string;
-  step?: string;
-  value?: number | null;
-  onChange: (raw: string) => void;
-}
-
-function VitalField({
-  label,
-  placeholder,
-  unit,
-  step = '1',
-  value,
-  onChange,
-}: VitalFieldProps) {
-  return (
-    <label className="block space-y-1">
-      <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-        {label}
-      </span>
-      <div className="relative">
-        <input
-          type="number"
-          inputMode="decimal"
-          step={step}
-          value={value ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          className="vital-input w-full py-2 pl-2.5 pr-11 text-sm"
-        />
-        <span
-          className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10.5px] font-medium"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          {unit}
-        </span>
-      </div>
-    </label>
   );
 }

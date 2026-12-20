@@ -174,7 +174,7 @@ def test_predict_with_clinical_context_absent_symptoms_and_accurate_followups() 
         json={
             "symptoms": ["chest_pain", "breathlessness", "sweating"],
             "absent_symptoms": ["vomiting"],
-            "vitals": {"hr": 128, "bp_sys": 86, "spo2": 91, "temp": 37.1, "rr": 26},
+            "vitals": {"bp_sys": 155, "bp_dia": 95},
             "demographics": {
                 "name": "PT-9041",
                 "age": 67,
@@ -198,23 +198,21 @@ def test_predict_with_clinical_context_absent_symptoms_and_accurate_followups() 
         assert f["clinical_question"]
         assert f"{top_display} vs. {top_display}" not in f["differential_context"]
 
-    # NEWS2, demographic alerts, contraindications populated via FOL
+    # Demographic alerts and contraindications populated via FOL
     triage = body["triage"]
     assert triage["urgency"] == "Critical"
-    assert triage["news2"]["score"] >= 10
-    assert triage["news2"]["tier"] == "CRITICAL"
     assert len(triage["demographic_alerts"]) >= 2
     assert len(triage["contraindications"]) >= 2
 
 
-def test_export_docx_includes_vitals_news2_and_contraindications() -> None:
+def test_export_docx_includes_bp_and_contraindications() -> None:
     client = TestClient(create_app())
     resp = client.post(
         "/export-docx",
         json={
             "symptoms": ["itching", "skin_rash", "nodal_skin_eruptions"],
-            "patient_name": "Shock Patient",
-            "vitals": {"hr": 140, "bp_sys": 80, "bp_dia": 50, "spo2": 88, "temp": 34.5, "rr": 28},
+            "patient_name": "Low BP Patient",
+            "vitals": {"bp_sys": 88, "bp_dia": 58},
             "demographics": {"age": 54, "sex": "female"},
             "allergies": ["penicillin"],
         },
@@ -225,10 +223,10 @@ def test_export_docx_includes_vitals_news2_and_contraindications() -> None:
     root = ET.fromstring(doc_xml)
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     full_text = "\n".join(t.text or "" for t in root.findall(".//w:t", ns))
-    assert "Patient: Shock Patient" in full_text
-    assert "CRITICAL" in full_text
-    assert "NEWS2:" in full_text
-    assert "PENICILLIN" in full_text
+    assert "Patient: Low BP Patient" in full_text
+    assert "BP: 88/58 mmHg (Low / Hypotensive)" in full_text
+    assert "Penicillin Allergy" in full_text
+    assert "NEWS2" not in full_text
 
 
 def test_persistent_history_crud_isolated(tmp_path: Path) -> None:
@@ -247,13 +245,11 @@ def test_persistent_history_crud_isolated(tmp_path: Path) -> None:
             "specialist": "Cardiologist / Emergency Medicine",
             "symptoms": ["chest_pain", "breathlessness", "sweating"],
             "absent_symptoms": ["vomiting"],
-            "vitals": {"hr": 122, "bp_sys": 88, "spo2": 92},
+            "vitals": {"bp_sys": 155, "bp_dia": 95},
             "demographics": {"name": "O'Brien", "age": 66, "sex": "male", "comorbidities": ["diabetes"]},
             "chronology": {"onset": "hyperacute_sudden", "duration": "20 min"},
             "allergies": ["aspirin_nsaid"],
             "contraindications": [],
-            "news2_score": 7,
-            "news2_tier": "CRITICAL",
         },
     )
     assert saved.status_code == 200
@@ -447,6 +443,41 @@ def test_voice_transcriber_mime_resolution_vad_retry_and_empty_fallback(
     assert captured_mime == ["audio/mp4"]
     assert fallback_res.transcript == "High fever and cough."
     assert fallback_res.mode.startswith("gemini_audio:")
+
+
+def test_export_docx_shows_bp_category_and_medical_history_snapshot() -> None:
+    client = TestClient(create_app())
+    resp = client.post(
+        "/export-docx",
+        json={
+            "symptoms": ["headache", "dizziness"],
+            "patient_name": "Ali Khan",
+            "vitals": {"bp_sys": 155, "bp_dia": 95},
+            "demographics": {
+                "name": "Ali Khan",
+                "age": 52,
+                "sex": "male",
+                "smoking": "active",
+                "comorbidities": ["diabetes", "hypertension"],
+            },
+            "chronology": {"onset": "hyperacute_sudden", "duration": "2 hours"},
+            "allergies": ["aspirin_nsaid"],
+            "contraindications": ["anticoagulant_use"],
+        },
+    )
+    assert resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        doc_xml = zf.read("word/document.xml")
+    root = ET.fromstring(doc_xml)
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    full_text = "\n".join(t.text or "" for t in root.findall(".//w:t", ns))
+    assert "BP: 155/95 mmHg (High BP)" in full_text
+    assert "Diabetes Mellitus" in full_text
+    assert "Hypertension" in full_text
+    assert "Active Smoker" in full_text
+    assert "Aspirin / NSAID Allergy" in full_text
+    assert "Anticoagulant Therapy (Blood Thinners)" in full_text
+    assert "Hyperacute / Sudden (Minutes)" in full_text
 
 
 

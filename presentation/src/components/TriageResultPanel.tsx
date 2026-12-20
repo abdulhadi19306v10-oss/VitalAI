@@ -23,7 +23,6 @@ import { useMemo, useRef, useState } from 'react';
 
 import type {
   FollowUpSymptom,
-  News2Summary,
   PredictResponse,
 } from '../types/triage';
 import { Collapsible, CountUp, prefersReducedMotion } from './MotionPrimitives';
@@ -123,7 +122,7 @@ export function TriageResultPanel({
   }, [symptomDisplayByKey]);
 
   const resultAnimKey = result
-    ? `${result.normalized_symptoms.join(',')}_${result.triage.urgency}_${result.triage.news2?.score ?? -1}_${absentSymptoms.length}`
+    ? `${result.normalized_symptoms.join(',')}_${result.triage.urgency}_${absentSymptoms.length}`
     : '';
 
   useGSAP(
@@ -395,14 +394,7 @@ export function TriageResultPanel({
         </div>
       </section>
 
-      {/* 2. NEWS2 Early Warning Card */}
-      {triage.news2 && triage.news2.has_vitals && (
-        <div className="triage-card-reveal">
-          <News2Card news2={triage.news2} />
-        </div>
-      )}
-
-      {/* 3. Contraindications & Demographic Alerts */}
+      {/* 2. Contraindications & Demographic Alerts */}
       {(triage.contraindications.length > 0 ||
         triage.demographic_alerts.length > 0) && (
         <div className="triage-card-reveal space-y-2">
@@ -729,56 +721,6 @@ export function TriageResultPanel({
         {result.disclaimer}
       </p>
     </div>
-  );
-}
-
-function News2Card({ news2 }: { news2: News2Summary }) {
-  const accent =
-    news2.tier.toUpperCase() === 'CRITICAL'
-      ? '#ef4444'
-      : news2.tier.toUpperCase() === 'HIGH'
-        ? '#f59e0b'
-        : news2.tier.toUpperCase() === 'MODERATE'
-          ? 'var(--secondary)'
-          : '#10b981';
-
-  return (
-    <section
-      className="vital-card p-3.5"
-      style={{
-        borderColor: `color-mix(in srgb, ${accent} 45%, transparent)`,
-      }}
-    >
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span
-          className="rounded-lg border px-2.5 py-1 text-xs font-extrabold"
-          style={{
-            color: accent,
-            backgroundColor: `color-mix(in srgb, ${accent} 16%, transparent)`,
-            borderColor: `color-mix(in srgb, ${accent} 45%, transparent)`,
-          }}
-        >
-          NEWS2 SCORE: <CountUp value={news2.score} decimals={0} duration={0.55} />
-        </span>
-        <span className="text-sm font-bold">{news2.risk_level}</span>
-      </div>
-      {news2.alerts.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {news2.alerts.map((a) => (
-            <span
-              key={a}
-              className="rounded-md px-2 py-0.5 text-[11px] font-semibold"
-              style={{
-                color: accent,
-                backgroundColor: `color-mix(in srgb, ${accent} 12%, transparent)`,
-              }}
-            >
-              {a}
-            </span>
-          ))}
-        </div>
-      )}
-    </section>
   );
 }
 

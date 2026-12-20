@@ -1,5 +1,71 @@
 import type { ClinicalIntakeData, PredictResponse } from '../types/triage';
 
+const COMORBIDITY_LABELS: Record<string, string> = {
+  diabetes: 'Diabetes Mellitus',
+  hypertension: 'Hypertension',
+  coronary_artery_disease: 'Coronary Artery Disease',
+  asthma_copd: 'Asthma / COPD',
+  immunocompromised: 'Immunocompromised',
+};
+
+const ALLERGY_LABELS: Record<string, string> = {
+  aspirin_nsaid: 'Aspirin / NSAID Allergy',
+  penicillin: 'Penicillin Allergy',
+  contrast_dye: 'Contrast Dye Allergy',
+};
+
+const CONTRA_LABELS: Record<string, string> = {
+  active_bleeding: 'Active Bleeding / Hemorrhage',
+  anticoagulant_use: 'Anticoagulant Therapy (Blood Thinners)',
+  peptic_ulcer: 'Peptic Ulcer Disease',
+};
+
+const ONSET_LABELS: Record<string, string> = {
+  acute: 'Acute (Hours to Days)',
+  hyperacute_sudden: 'Hyperacute / Sudden (Minutes)',
+  subacute: 'Subacute (1–3 Weeks)',
+  chronic: 'Chronic (> 1 Month)',
+};
+
+export function classifyBloodPressure(
+  bpSys?: number | null,
+  bpDia?: number | null,
+): string | null {
+  if (bpSys == null && bpDia == null) return null;
+  if ((bpSys != null && bpSys >= 180) || (bpDia != null && bpDia >= 120)) {
+    return 'Hypertensive Crisis';
+  }
+  if ((bpSys != null && bpSys >= 140) || (bpDia != null && bpDia >= 90)) {
+    return 'High BP';
+  }
+  if ((bpSys != null && bpSys >= 125) || (bpDia != null && bpDia >= 83)) {
+    return 'Elevated';
+  }
+  if ((bpSys != null && bpSys < 90) || (bpDia != null && bpDia < 60)) {
+    return 'Low / Hypotensive';
+  }
+  return 'Normal';
+}
+
+function formatHistoryItems(context?: ClinicalIntakeData): string[] {
+  if (!context) return [];
+  const items = context.demographics.comorbidities.map(
+    (k) => COMORBIDITY_LABELS[k] ?? k,
+  );
+  if (context.demographics.smoking === 'active') items.push('Active Smoker');
+  if (context.demographics.smoking === 'former') items.push('Former Smoker');
+  if (context.demographics.pregnancy) items.push('Pregnant');
+  return items;
+}
+
+function formatSafetyItems(context?: ClinicalIntakeData): string[] {
+  if (!context) return [];
+  return [
+    ...context.allergies.map((k) => ALLERGY_LABELS[k] ?? k),
+    ...context.contraindications.map((k) => CONTRA_LABELS[k] ?? k),
+  ];
+}
+
 function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, '&amp;')
@@ -24,6 +90,7 @@ export function downloadBlob(blob: Blob, fileName: string): void {
 export function formatClipboardSummary(
   data: PredictResponse,
   displayByKey: Record<string, string>,
+  context?: ClinicalIntakeData,
 ): string {
   const symNames = data.normalized_symptoms
     .map((k) => displayByKey[k] ?? k)
@@ -33,10 +100,17 @@ export function formatClipboardSummary(
     'VitalAI Clinical Triage Note',
     `Urgency: ${data.triage.urgency.toUpperCase()} | Specialist: ${data.triage.specialist}`,
   ];
-  if (data.triage.news2 && data.triage.news2.has_vitals) {
-    lines.push(
-      `NEWS2: ${data.triage.news2.score} (${data.triage.news2.tier}) — ${data.triage.news2.risk_level}`,
-    );
+  if (context) {
+    const bpLabel = classifyBloodPressure(context.vitals.bp_sys, context.vitals.bp_dia);
+    if (bpLabel) {
+      lines.push(
+        `BP: ${context.vitals.bp_sys ?? '--'}/${context.vitals.bp_dia ?? '--'} mmHg (${bpLabel})`,
+      );
+    }
+    const hist = formatHistoryItems(context);
+    if (hist.length > 0) lines.push(`Medical History: ${hist.join(', ')}`);
+    const safety = formatSafetyItems(context);
+    if (safety.length > 0) lines.push(`Allergies / Flags: ${safety.join(', ')}`);
   }
   lines.push(`Symptoms: ${symNames}`);
   if (top) {
@@ -78,7 +152,6 @@ export function buildPrintableReportHtml(
     .join(', ');
   const demo = context.demographics;
   const pName = demo.name.trim() || 'Patient';
-  const news = data.triage.news2;
   const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
 
   const predRows = data.predictions
@@ -116,6 +189,27 @@ export function buildPrintableReportHtml(
     )
     .join('');
 
+  const bpLabel = classifyBloodPressure(context.vitals.bp_sys, context.vitals.bp_dia);
+  const bpSnapshot = bpLabel
+    ? `<strong>BP ${context.vitals.bp_sys ?? '--'}/${context.vitals.bp_dia ?? '--'} mmHg (${escapeHtml(bpLabel)})</strong>`
+    : 'Not checked';
+
+  const historyItems = formatHistoryItems(context);
+  const historySnapshot =
+    historyItems.length > 0 ? escapeHtml(historyItems.join(', ')) : 'None reported';
+
+  const safetyItems = formatSafetyItems(context);
+  const safetySnapshot =
+    safetyItems.length > 0
+      ? `<span style="color:#B91C1C;font-weight:700;">${escapeHtml(safetyItems.join(', '))}</span>`
+      : 'No known allergies / contraindications';
+
+  const onsetText = ONSET_LABELS[context.chronology.onset] ?? context.chronology.onset;
+  const durationText = context.chronology.duration.trim();
+  const chronologySnapshot = durationText
+    ? `${escapeHtml(onsetText)} — ${escapeHtml(durationText)}`
+    : escapeHtml(onsetText);
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -124,7 +218,10 @@ export function buildPrintableReportHtml(
 <style>
   body { font-family: -apple-system, Segoe UI, sans-serif; color: #0F172A; margin: 28px; line-height: 1.45; }
   h1 { color: #0F766E; margin: 0 0 4px; font-size: 20px; }
-  .meta { font-size: 12px; color: #475569; margin-bottom: 16px; border-bottom: 2px solid #0F766E; padding-bottom: 10px; }
+  .meta { font-size: 12px; color: #475569; margin-bottom: 14px; border-bottom: 2px solid #0F766E; padding-bottom: 10px; }
+  .snapshot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+  .snap-card { border: 1px solid #CBD5E1; border-radius: 7px; padding: 8px 11px; background: #FFFFFF; font-size: 12px; }
+  .snap-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.45px; color: #64748B; font-weight: 700; margin-bottom: 2px; }
   .banner { padding: 12px 14px; border: 1.5px solid #0F766E; border-radius: 8px; background: #F8FAFC; margin-bottom: 14px; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.4px; color: #0F766E; margin: 14px 0 6px; }
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
@@ -141,11 +238,25 @@ export function buildPrintableReportHtml(
     Patient: <strong>${escapeHtml(pName)}</strong>
     &nbsp;|&nbsp; Age/Sex: ${demo.age ?? '--'} / ${escapeHtml(demo.sex)}
     &nbsp;|&nbsp; Generated: ${now}
-    ${
-      news && news.has_vitals
-        ? `&nbsp;|&nbsp; <strong>NEWS2: ${news.score} (${escapeHtml(news.tier)})</strong>`
-        : ''
-    }
+  </div>
+  <h2>Doctor's Bird's-Eye Patient Snapshot</h2>
+  <div class="snapshot">
+    <div class="snap-card">
+      <div class="snap-label">Blood Pressure (BP)</div>
+      <div>${bpSnapshot}</div>
+    </div>
+    <div class="snap-card">
+      <div class="snap-label">Medical History</div>
+      <div>${historySnapshot}</div>
+    </div>
+    <div class="snap-card">
+      <div class="snap-label">Allergies &amp; Contraindications</div>
+      <div>${safetySnapshot}</div>
+    </div>
+    <div class="snap-card">
+      <div class="snap-label">Onset &amp; Duration</div>
+      <div>${chronologySnapshot}</div>
+    </div>
   </div>
   <div class="banner">
     <div><strong>TRIAGE URGENCY:</strong> ${escapeHtml(data.triage.urgency.toUpperCase())} &nbsp;—&nbsp; <strong>Specialist:</strong> ${escapeHtml(data.triage.specialist)}</div>

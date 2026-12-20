@@ -39,7 +39,7 @@ flowchart LR
    - Bridges the ML, parser, and Expert System engines over CORS-enabled JSON endpoints (`/health`, `/symptoms`, `/parse-symptoms`, `/predict`, `/export-docx`, `/metrics`), rejecting empty inputs (`HTTP 422`) and unrecognized symptom keys (`HTTP 400`).
    - `build_consultation_docx` generates a single-page **`.docx` consultation & prescription sheet** with a compact VitalAI triage summary at the top (~30% of the page) and open blank boxes (~70%) for handwritten investigations/lab tests, `Rx` medications, and clinical follow-up notes.
 5. **Responsive React + Vite + TypeScript + Tailwind PWA (`presentation/`):**
-   - Light & Dark zero-purple clinical workspace for both PC and mobile (installable PWA via `manifest.webmanifest`) with body-system category filter pills, search-driven symptom chips with keyboard shortcuts (`Enter`, `Ctrl+Enter`, `Esc`), 7 one-click clinical presets, hybrid Live Web Speech / Offline `MediaRecorder` voice dictation, collapsible bedside context & live NEWS2 panel, `"Paste note / bulk list"` extractor, **Undo Clear** toast, in-session **Recent** strip, persistent **History Drawer**, **Copy Note**, **Print Report**, **Download Word (.docx)**, **Model Audit** modal, clickable follow-up chips, and collapsed-by-default panels for `Other Possible Causes` and `Rule Logic & Symptom Weights`.
+   - Light & Dark zero-purple clinical workspace for both PC and mobile (installable PWA via `manifest.webmanifest`) with body-system category filter pills, search-driven symptom chips with keyboard shortcuts (`Enter`, `Ctrl+Enter`, `Esc`), 7 one-click clinical presets, hybrid Live Web Speech / Offline `MediaRecorder` voice dictation, 1-tap **BP & Medical History** quick intake + collapsible Demographics/Chronology/Safety details, `"Paste note / bulk list"` extractor, **Undo Clear** toast, in-session **Recent** strip, persistent **History Drawer**, **Copy Note**, **Print Report**, **Download Word (.docx)**, clickable follow-up chips, and collapsed-by-default panels for `Other Possible Causes` and `Rule Logic & Symptom Weights`.
 
 ---
 
@@ -76,7 +76,6 @@ VitalAI/
 │       ├── index.css
 │       ├── App.tsx
 │       ├── types/triage.ts
-│       ├── utils/news2.ts
 │       ├── services/
 │       │   ├── api.ts
 │       │   ├── voice.ts
@@ -107,8 +106,7 @@ VitalAI/
 │   │   └── train_model.py         # CLI model training + overfitting audit gate
 │   └── logic/
 │       ├── knowledge_base.py      # 41-disease clinical ontology & severity lattice
-│       ├── news2.py               # NEWS2 physiological early-warning scorer
-│       └── expert_system.py       # 18-rule Forward-Chaining FOL inference engine
+│       └── expert_system.py       # 17-rule Forward-Chaining FOL inference engine
 ├── data/                          # Layer 4: Data / Persistence Layer
 │   ├── data_loader.py             # CSV cleaning, column merge, deduplication, stratified K-fold
 │   ├── history_repository.py      # JSON file-backed consultation history repository

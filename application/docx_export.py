@@ -111,28 +111,96 @@ def _writing_box(title: str, min_height_twips: int) -> str:
     )
 
 
-def _format_vitals_segment(vitals: dict[str, Any] | None, news2: Any | None) -> str:
+_COMORBIDITY_LABELS: dict[str, str] = {
+    "diabetes": "Diabetes Mellitus",
+    "hypertension": "Hypertension",
+    "coronary_artery_disease": "Coronary Artery Disease",
+    "asthma_copd": "Asthma / COPD",
+    "immunocompromised": "Immunocompromised",
+}
+
+_ALLERGY_LABELS: dict[str, str] = {
+    "aspirin_nsaid": "Aspirin / NSAID Allergy",
+    "penicillin": "Penicillin Allergy",
+    "contrast_dye": "Contrast Dye Allergy",
+}
+
+_CONTRA_LABELS: dict[str, str] = {
+    "active_bleeding": "Active Bleeding / Hemorrhage",
+    "anticoagulant_use": "Anticoagulant Therapy (Blood Thinners)",
+    "peptic_ulcer": "Peptic Ulcer Disease",
+}
+
+_ONSET_LABELS: dict[str, str] = {
+    "acute": "Acute (Hours to Days)",
+    "hyperacute_sudden": "Hyperacute / Sudden (Minutes)",
+    "subacute": "Subacute (1-3 Weeks)",
+    "chronic": "Chronic (> 1 Month)",
+}
+
+
+def _classify_bp(bp_sys: Any, bp_dia: Any) -> str | None:
+    if bp_sys in (None, "") and bp_dia in (None, ""):
+        return None
+    sys_v = float(bp_sys) if bp_sys not in (None, "") else None
+    dia_v = float(bp_dia) if bp_dia not in (None, "") else None
+    if (sys_v is not None and sys_v >= 180) or (dia_v is not None and dia_v >= 120):
+        return "Hypertensive Crisis"
+    if (sys_v is not None and sys_v >= 140) or (dia_v is not None and dia_v >= 90):
+        return "High BP"
+    if (sys_v is not None and sys_v >= 125) or (dia_v is not None and dia_v >= 83):
+        return "Elevated"
+    if (sys_v is not None and sys_v < 90) or (dia_v is not None and dia_v < 60):
+        return "Low / Hypotensive"
+    return "Normal"
+
+
+def _fmt_num(val: Any) -> str:
+    try:
+        num = float(val)
+        return str(int(num)) if num.is_integer() else f"{num:.1f}"
+    except (TypeError, ValueError):
+        return str(val)
+
+
+def _format_bp_segment(vitals: dict[str, Any] | None) -> str:
     if not vitals:
-        return "BP / HR / Temp / SpO2 / RR: ____________________"
-    parts: list[str] = []
+        return "BP: ____________________"
     bp_sys = vitals.get("bp_sys")
     bp_dia = vitals.get("bp_dia")
-    if bp_sys not in (None, "") or bp_dia not in (None, ""):
-        parts.append(f"BP {bp_sys or '--'}/{bp_dia or '--'} mmHg")
-    if vitals.get("hr") not in (None, ""):
-        parts.append(f"HR {vitals['hr']} bpm")
-    if vitals.get("temp") not in (None, ""):
-        parts.append(f"Temp {vitals['temp']}°C")
-    if vitals.get("spo2") not in (None, ""):
-        parts.append(f"SpO2 {vitals['spo2']}%")
-    if vitals.get("rr") not in (None, ""):
-        parts.append(f"RR {vitals['rr']}/min")
-    if not parts:
-        return "BP / HR / Temp / SpO2 / RR: ____________________"
-    news_txt = ""
-    if news2 is not None and getattr(news2, "has_vitals", False):
-        news_txt = f"  [NEWS2: {news2.score} {news2.tier}]"
-    return "Vitals: " + " | ".join(parts) + news_txt
+    bp_label = _classify_bp(bp_sys, bp_dia)
+    if not bp_label:
+        return "BP: ____________________"
+    sys_txt = _fmt_num(bp_sys) if bp_sys not in (None, "") else "--"
+    dia_txt = _fmt_num(bp_dia) if bp_dia not in (None, "") else "--"
+    return f"BP: {sys_txt}/{dia_txt} mmHg ({bp_label})"
+
+
+def _format_medical_history(demographics: dict[str, Any] | None) -> str:
+    if not demographics:
+        return "None reported"
+    items = [
+        _COMORBIDITY_LABELS.get(str(k), str(k))
+        for k in (demographics.get("comorbidities") or [])
+    ]
+    smoking = str(demographics.get("smoking") or "").lower()
+    if smoking == "active":
+        items.append("Active Smoker")
+    elif smoking == "former":
+        items.append("Former Smoker")
+    if demographics.get("pregnancy"):
+        items.append("Pregnant")
+    return ", ".join(items) if items else "None reported"
+
+
+def _format_allergies_and_contras(
+    allergies: list[str] | None, contraindications: list[str] | None
+) -> str:
+    items = [
+        *[_ALLERGY_LABELS.get(str(k), str(k)) for k in (allergies or [])],
+        *[_CONTRA_LABELS.get(str(k), str(k)) for k in (contraindications or [])],
+    ]
+    return ", ".join(items)
 
 
 def build_consultation_docx(
@@ -142,6 +210,9 @@ def build_consultation_docx(
     *,
     vitals: dict[str, Any] | None = None,
     demographics: dict[str, Any] | None = None,
+    allergies: list[str] | None = None,
+    contraindications: list[str] | None = None,
+    chronology: dict[str, Any] | None = None,
 ) -> bytes:
     """Build a 1-page A4 Word document with compact triage header and open doctor writing areas."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -158,9 +229,8 @@ def build_consultation_docx(
     else:
         age_sex_line = "Age / Sex: __________"
 
-    news2_obj = getattr(result.triage, "news2", None)
-    vitals_line = _format_vitals_segment(vitals, news2_obj)
-    meta_line = f"{patient_line}     {age_sex_line}     {vitals_line}"
+    bp_line = _format_bp_segment(vitals)
+    meta_line = f"{patient_line}     {age_sex_line}     {bp_line}"
 
     top = result.predictions[0] if result.predictions else None
     top_text = (
@@ -190,14 +260,34 @@ def build_consultation_docx(
         else ""
     )
 
-    contraindications = list(getattr(result.triage, "contraindications", []) or [])
+    contra_alerts = list(getattr(result.triage, "contraindications", []) or [])
     demo_alerts = list(getattr(result.triage, "demographic_alerts", []) or [])
 
+    history_line = _format_medical_history(demographics)
+    allergy_line = _format_allergies_and_contras(allergies, contraindications)
+
+    snapshot_rows = _label_value_p("Medical History:", history_line)
+    if allergy_line:
+        snapshot_rows += _label_value_p("Allergies / Flags:", allergy_line, color="B91C1C")
+    else:
+        snapshot_rows += _label_value_p(
+            "Allergies / Flags:", "No known allergies reported", color="64748B"
+        )
+    if chronology:
+        onset_raw = str(chronology.get("onset") or "acute")
+        duration_raw = str(chronology.get("duration") or "").strip()
+        if onset_raw != "acute" or duration_raw:
+            onset_disp = _ONSET_LABELS.get(onset_raw, onset_raw)
+            snapshot_rows += _label_value_p(
+                "Onset / Duration:",
+                f"{onset_disp} — {duration_raw}" if duration_raw else onset_disp,
+            )
+
     extra_rows = ""
-    if contraindications:
+    if contra_alerts:
         extra_rows += _label_value_p(
             "Safety / Contraindications:",
-            " | ".join(contraindications[:3]),
+            " | ".join(contra_alerts[:3]),
             color="B91C1C",
         )
     if demo_alerts:
@@ -231,14 +321,15 @@ def build_consultation_docx(
             color=urgency_color,
         )
         + _label_value_p("Presenting Symptoms:", ", ".join(symptom_display_names))
+        + snapshot_rows
         + _label_value_p("VitalAI Assessment:", diff_line)
         + _label_value_p("Clinical Rationale:", result.primary_reasoning)
         + extra_rows
         + "</w:tc></w:tr></w:tbl>"
     )
 
-    rx_height = 4600 if (contraindications or demo_alerts) else 5250
-    inv_height = 1950 if (contraindications or demo_alerts) else 2150
+    rx_height = 4200 if (contra_alerts or demo_alerts) else 4700
+    inv_height = 1800 if (contra_alerts or demo_alerts) else 1950
 
     body_xml = (
         _p(

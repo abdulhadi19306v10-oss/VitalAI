@@ -498,8 +498,6 @@ export default function App() {
       chronology: clinicalContext.chronology,
       allergies: [...clinicalContext.allergies],
       contraindications: [...clinicalContext.contraindications],
-      news2_score: data.triage.news2?.score ?? 0,
-      news2_tier: data.triage.news2?.tier ?? 'LOW',
     };
 
     setSavingHistory(true);
@@ -558,7 +556,7 @@ export default function App() {
   };
 
   const handleCopySummary = async (data: PredictResponse) => {
-    const text = formatClipboardSummary(data, symptomDisplayByKey);
+    const text = formatClipboardSummary(data, symptomDisplayByKey, clinicalContext);
     try {
       await navigator.clipboard.writeText(text);
       showToast({ message: 'Clinical triage summary copied to clipboard' });

@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from domain.logic.knowledge_base import URGENCY_RANK, get_disease_profile
-from domain.logic.news2 import News2Assessment, compute_news2
 from domain.ml.naive_bayes import PredictionAnalysis
 
 
@@ -93,7 +92,6 @@ class TriageResult:
     warnings: list[str]
     differential_alert: bool
     inference_trace: list[InferenceStep] = field(default_factory=list)
-    news2: News2Assessment | None = None
     demographic_alerts: list[str] = field(default_factory=list)
     contraindications: list[str] = field(default_factory=list)
 
@@ -396,60 +394,6 @@ def _rule_infection_control(
             f"Predicted communicable condition '{disease}' (p={prob:.3f}) asserts infection-control precaution.",
         )
     ]
-
-
-def _rule_vital_signs_news2_escalation(
-    wm: WorkingMemory,
-) -> list[tuple[list[Fact], list[tuple[str, tuple[Any, ...]]], str]]:
-    news_facts = wm.query("News2Tier")
-    if not news_facts:
-        return []
-    nf = news_facts[0]
-    score, tier = int(nf.args[0]), str(nf.args[1])
-    vital_alerts = wm.query("VitalAlert")
-
-    if tier == "CRITICAL":
-        assertions: list[tuple[str, tuple[Any, ...]]] = [
-            ("EscalatedUrgency", ("Critical",)),
-            (
-                "ImmediateAction",
-                (
-                    "EMERGENCY RESUSCITATION: Critical NEWS2 physiological derangement detected — "
-                    "initiate immediate hemodynamic stabilization and notify Emergency / Critical Care.",
-                ),
-            ),
-        ]
-        if not wm.query("OverrideSpecialist"):
-            assertions.append(("OverrideSpecialist", ("Emergency Medicine / Critical Care",)))
-        if vital_alerts:
-            for va in vital_alerts:
-                assertions.append(("RedFlagActive", (f"VITAL CRISIS: {va.args[0]}",)))
-        else:
-            assertions.append(("RedFlagActive", (f"VITAL CRISIS: NEWS2 Score {score}",)))
-        return [
-            (
-                [nf] + vital_alerts[:3],
-                assertions,
-                f"NEWS2 physiological score {score} ({tier}) escalates triage to Critical with immediate resuscitation protocol.",
-            )
-        ]
-
-    if tier == "HIGH":
-        assertions = [("EscalatedUrgency", ("High",))]
-        if vital_alerts:
-            for va in vital_alerts:
-                assertions.append(("RedFlagActive", (f"VITAL ABNORMALITY: {va.args[0]}",)))
-        else:
-            assertions.append(("RedFlagActive", (f"VITAL ABNORMALITY: NEWS2 Score {score}",)))
-        return [
-            (
-                [nf] + vital_alerts[:3],
-                assertions,
-                f"Elevated NEWS2 score {score} ({tier}) requires urgent medical review and continuous monitoring.",
-            )
-        ]
-
-    return []
 
 
 def _rule_chronology_onset_escalation(
@@ -866,7 +810,6 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule("R9_SparseSymptomGuard", _rule_sparse_symptom_guard),
     Rule("R10_HighUrgencyDifferentialSafety", _rule_high_urgency_differential_safety),
     Rule("R11_InfectionControl", _rule_infection_control),
-    Rule("R15_VitalSignsNews2Escalation", _rule_vital_signs_news2_escalation),
     Rule("R16_ChronologyOnsetEscalation", _rule_chronology_onset_escalation),
     Rule("R17_DemographicAndComorbidityRisk", _rule_demographic_and_comorbidity_risk),
     Rule("R18_AllergyAndContraindicationAudit", _rule_allergy_and_contraindication_audit),
@@ -907,14 +850,7 @@ class TriageExpertSystem:
         wm.assert_fact("ConfidenceMargin", float(prediction.confidence_margin))
         wm.assert_fact("NormalizedEntropy", float(prediction.normalized_entropy))
 
-        news2_result: News2Assessment | None = None
         if context is not None:
-            news2_result = compute_news2(context.vitals)
-            if news2_result.has_vitals:
-                wm.assert_fact("News2Tier", news2_result.score, news2_result.tier)
-                for alert in news2_result.alerts:
-                    wm.assert_fact("VitalAlert", alert)
-
             if context.chronology:
                 onset = str(context.chronology.get("onset") or "").strip().lower()
                 if onset:
@@ -1015,7 +951,6 @@ class TriageExpertSystem:
             warnings=warnings,
             differential_alert=differential_alert,
             inference_trace=trace,
-            news2=news2_result,
             demographic_alerts=demographic_alerts,
             contraindications=contraindications,
         )

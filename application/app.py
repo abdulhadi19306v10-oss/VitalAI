@@ -29,7 +29,6 @@ from application.schemas import (
     FollowUpSymptom,
     HealthResponse,
     InferenceStepOut,
-    News2Summary,
     ParseSymptomsRequest,
     ParseSymptomsResponse,
     PredictRequest,
@@ -175,8 +174,8 @@ def create_app(
         version="2.0.0",
         description=(
             "Dual-AI medical decision support combining a self-written Multinomial "
-            "Naive Bayes classifier with an 18-rule Forward-Chaining First-Order Logic "
-            "Expert System, NEWS2 physiological triage, and persistent consultation history."
+            "Naive Bayes classifier with a 17-rule Forward-Chaining First-Order Logic "
+            "Expert System, quick blood pressure & medical history intake, and persistent consultation history."
         ),
         lifespan=lifespan,
     )
@@ -485,18 +484,6 @@ def create_app(
             or len(payload.symptoms) <= 1
         )
 
-        news2_summary: News2Summary | None = None
-        if triage.news2 is not None:
-            news2_summary = News2Summary(
-                score=triage.news2.score,
-                risk_level=triage.news2.risk_level,
-                tier=triage.news2.tier,
-                alerts=triage.news2.alerts,
-                has_vitals=triage.news2.has_vitals,
-                has_red_score=triage.news2.has_red_score,
-                parameter_scores=triage.news2.parameter_scores,
-            )
-
         return PredictResponse(
             normalized_symptoms=payload.symptoms,
             predictions=candidates,
@@ -519,7 +506,6 @@ def create_app(
                 precautions=triage.precautions,
                 warnings=triage.warnings,
                 differential_alert=triage.differential_alert,
-                news2=news2_summary,
                 demographic_alerts=triage.demographic_alerts,
                 contraindications=triage.contraindications,
             ),
@@ -603,6 +589,13 @@ def create_app(
             demographics=(
                 payload.demographics.model_dump()
                 if payload.demographics is not None
+                else None
+            ),
+            allergies=payload.allergies,
+            contraindications=payload.contraindications,
+            chronology=(
+                payload.chronology.model_dump()
+                if payload.chronology is not None
                 else None
             ),
         )

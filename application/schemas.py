@@ -69,14 +69,10 @@ class ParseSymptomsResponse(BaseModel):
 
 
 class VitalsInput(BaseModel):
-    """Bedside physiological vital signs for NEWS2 evaluation."""
+    """Optional blood pressure reading (mmHg) for clinical reports."""
 
-    hr: float | None = Field(default=None, ge=10, le=300)
     bp_sys: float | None = Field(default=None, ge=30, le=320)
     bp_dia: float | None = Field(default=None, ge=15, le=220)
-    spo2: float | None = Field(default=None, ge=40, le=100)
-    temp: float | None = Field(default=None, ge=25.0, le=45.0)
-    rr: float | None = Field(default=None, ge=2, le=90)
 
 
 class DemographicsInput(BaseModel):
@@ -187,16 +183,6 @@ class SuggestFollowUpsResponse(BaseModel):
     low_confidence: bool
 
 
-class News2Summary(BaseModel):
-    score: int = 0
-    risk_level: str = "Normal Physiological Range"
-    tier: str = "LOW"
-    alerts: list[str] = Field(default_factory=list)
-    has_vitals: bool = False
-    has_red_score: bool = False
-    parameter_scores: dict[str, int] = Field(default_factory=dict)
-
-
 class DiseaseCandidate(BaseModel):
     disease: str
     display_name: str
@@ -256,7 +242,6 @@ class TriageOutcome(BaseModel):
     precautions: list[str]
     warnings: list[str]
     differential_alert: bool
-    news2: News2Summary | None = None
     demographic_alerts: list[str] = Field(default_factory=list)
     contraindications: list[str] = Field(default_factory=list)
 
@@ -300,8 +285,6 @@ class ConsultationRecordIn(BaseModel):
     chronology: ChronologyInput | None = None
     allergies: list[str] = Field(default_factory=list)
     contraindications: list[str] = Field(default_factory=list)
-    news2_score: int = Field(default=0, ge=0)
-    news2_tier: str = Field(default="LOW", max_length=24)
 
 
 class ConsultationRecordOut(ConsultationRecordIn):

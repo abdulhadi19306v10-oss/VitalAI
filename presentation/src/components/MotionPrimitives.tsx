@@ -111,7 +111,7 @@ interface CountUpProps {
 }
 
 /**
- * GSAP-powered smooth numeric counter for match probabilities and NEWS2 scores.
+ * GSAP-powered smooth numeric counter for match probabilities.
  */
 export function CountUp({
   value,

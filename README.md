@@ -30,8 +30,8 @@ flowchart LR
    - Implemented from scratch in **NumPy** using log-priors $\log P(c_k)$, Laplace-smoothed likelihoods ($\alpha = 0.1$), and numerically stable **log-sum-exp** posterior calibration.
    - Outputs top-$K$ disease probabilities across **41 conditions**, normalized Shannon entropy, confidence margin, per-symptom log-likelihood contributions, discriminating follow-up symptoms, **matched supporting vs. unreported hallmark symptoms**, and **other possible diseases sharing the reported symptoms**.
 3. **AI Component 2 — Forward-Chaining FOL Expert System (`domain/logic/expert_system.py`, `knowledge_base.py`):**
-   - Asserts both raw symptoms (`HasSymptom(s)`, `SymptomCount(n)`) and ML outputs (`PredictedDisease(d, p)`, `CandidateDisease(d, p)`, `ConfidenceMargin(m)`) into a set-backed `WorkingMemory`.
-   - Executes **14 First-Order Logic rules (`R1`–`R14`)** iteratively until a fixpoint:
+   - Asserts both raw symptoms (`HasSymptom(s)`, `SymptomCount(n)`), clinical context (`OnsetSpeed`, `PatientAge`, `HasComorbidity`, `HasAllergy`, `HasContraindication`), and ML outputs (`PredictedDisease(d, p)`, `CandidateDisease(d, p)`, `ConfidenceMargin(m)`) into a set-backed `WorkingMemory`.
+   - Executes **17 First-Order Logic rules (`R1`–`R14`, `R16`–`R18`)** iteratively until a fixpoint:
      - **Red-Flag Overrides (`R2`–`R7`):** Escalates cardiac (`chest_pain` + `breathlessness`/`sweating`/`palpitations`), acute stroke, critical organ crisis, meningeal triad, hemoptysis, and severe dehydration to `Critical`/`High` urgency regardless of benign top-1 ML predictions.
      - **Uncertainty & Multi-Hop Differential Safety (`R8`–`R10`):** Flags ambiguous or single-symptom inputs and escalates urgency when a plausible runner-up candidate (`p >= 0.15`) carries higher clinical severity.
      - **Infection Control & Resolution (`R11`–`R14`):** Emits communicable precautions, resolves maximum urgency along `Low < Moderate < High < Critical`, and produces an auditable step-by-step **Inference Proof Trace**.
@@ -115,7 +115,7 @@ VitalAI/
 │   └── storage/                   # Runtime consultation_history.json storage
 ├── tests/                         # Pytest unit, parser, rule-validation & FastAPI integration suite
 ├── docs/
-│   ├── Lab_Report.md              # Complete 12-section AI Lab Project Report
+│   ├── system_architecture.jpg    # 4-layer neuro-symbolic architecture diagram
 │   └── Viva_Guide.md              # Exam & viva preparation guide
 ├── .env.example                   # Optional GEMINI_API_KEY / GROQ_API_KEY / OPENAI_API_KEY template
 ├── run_vitalai.bat                # One-click Windows launcher
@@ -201,7 +201,7 @@ npm run build
 
 ## Academic Deliverables & Team Division
 
-- Full 12-section report: [`docs/Lab_Report.md`](docs/Lab_Report.md)
+- System architecture diagram: [`docs/system_architecture.jpg`](docs/system_architecture.jpg)
 - Viva & exam study sheet: [`docs/Viva_Guide.md`](docs/Viva_Guide.md)
 - **Member 1 (Abdul Hadi — AI/ML Lead):** Data cleaning, self-written Naive Bayes & KNN comparison, deduplicated CV & dropout evaluation.
 - **Member 2 (Logic & Triage Engineer):** 41-disease clinical KB, Forward-Chaining FOL rules, rule validation tests.

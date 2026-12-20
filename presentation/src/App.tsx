@@ -44,6 +44,10 @@ const STORAGE_API_URL = 'vitalai_api_url';
 const STORAGE_THEME = 'vitalai_theme';
 
 function getDefaultApiUrl(): string {
+  const envUrl = import.meta.env.VITE_API_URL;
+  if (typeof envUrl === 'string' && envUrl.trim().length > 0) {
+    return envUrl.trim();
+  }
   if (typeof window !== 'undefined') {
     const cap = (
       window as unknown as {

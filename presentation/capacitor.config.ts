@@ -13,7 +13,6 @@ const config: CapacitorConfig = {
   },
   ios: {
     contentInset: 'automatic',
-    scheme: 'VitalAI',
   },
 };
 

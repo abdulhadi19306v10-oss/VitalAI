@@ -11,6 +11,10 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: true,
   },
+  ios: {
+    contentInset: 'automatic',
+    scheme: 'VitalAI',
+  },
 };
 
 export default config;

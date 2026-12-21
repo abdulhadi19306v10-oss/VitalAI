@@ -1,6 +1,6 @@
 # VitalAI: Intelligent Disease Prediction & Clinical Triage System
 
-VitalAI is a dual-AI medical decision-support application built for the **AI Lab Project**, demonstrating the meaningful integration of **Machine Learning (Self-Written Multinomial Naive Bayes)** and **Logic-Based Reasoning (Forward-Chaining First-Order Logic Expert System)** behind a **FastAPI** backend and a responsive **React + Vite + TypeScript + Tailwind CSS + GSAP** clinical app for Web/PWA, Windows Desktop (Tauri v2), and Android (Capacitor).
+VitalAI is a dual-AI medical decision-support application built for the **AI Lab Project**, demonstrating the meaningful integration of **Machine Learning (Self-Written Multinomial Naive Bayes)** and **Logic-Based Reasoning (Forward-Chaining First-Order Logic Expert System)** behind a **FastAPI** backend and a responsive **React + Vite + TypeScript + Tailwind CSS + GSAP** clinical app for Web/PWA (including iPhone Safari Home Screen install), Windows Desktop (Tauri v2), Android (Capacitor), and iOS (Capacitor + GitHub Actions macOS `.ipa`).
 
 - **Live Backend API (Render):** `https://vitalai-i5fb.onrender.com` (`/health`, `/docs`)
 - **Frontend Hosting (Cloudflare Workers):** Static SPA served via `presentation/wrangler.jsonc` with a 10-minute Cron keep-alive trigger in `presentation/worker.ts`
@@ -73,11 +73,14 @@ VitalAI/
 │   ├── vite.config.ts
 │   ├── wrangler.jsonc             # Cloudflare Workers static assets + 10-min cron
 │   ├── worker.ts                  # Edge SPA handler + Render keep-alive ping
-│   ├── capacitor.config.ts        # Android mobile wrapper config
+│   ├── capacitor.config.ts        # Android & iOS mobile wrapper config
 │   ├── android/                   # Capacitor Android project (app-debug.apk)
+│   ├── ios/                       # Capacitor iOS Xcode project (SPM, built via GitHub Actions on macOS)
 │   ├── src-tauri/                 # Tauri v2 Windows desktop project (.exe)
 │   ├── public/
 │   │   ├── favicon.svg
+│   │   ├── apple-touch-icon.png   # 180x180 iPhone Safari Home Screen icon
+│   │   ├── icon-512.png
 │   │   └── manifest.webmanifest
 │   └── src/
 │       ├── main.tsx
@@ -161,12 +164,12 @@ python -m domain.ml.train_model --data-dir data/datasets --model-type multinomia
 python -m uvicorn application.app:app --host 127.0.0.1 --port 8000
 ```
 
-#### 2. Presentation Layer — Web/PWA, Windows Desktop (Tauri v2) & Android (Capacitor)
+#### 2. Presentation Layer — Web/PWA, Windows Desktop (Tauri v2), Android & iOS (Capacitor)
 ```powershell
 cd presentation
 npm install
 
-# Web / PWA (PC & Mobile browsers)
+# Web / PWA (PC, Android & iPhone Safari "Add to Home Screen")
 npm run dev
 
 # Native Windows Desktop App (Tauri v2 — Rust + WebView2)
@@ -177,8 +180,13 @@ $env:VITE_API_URL="https://vitalai-i5fb.onrender.com"; npx tauri build --no-bund
 $env:VITE_API_URL="https://vitalai-i5fb.onrender.com"; npm run build; npx cap copy android
 cd android; .\gradlew.bat assembleDebug
 # or open in Android Studio: npm run mobile:open
+
+# Native iOS App (Capacitor Xcode project — requires macOS or GitHub Actions)
+# Locally on macOS: npm run ios:sync; npm run ios:open
+# On Windows: push a tag or trigger .github/workflows/build-ios.yml in GitHub Actions
+# to compile an unsigned VitalAI-iOS.ipa (attached automatically on published releases).
 ```
-*(In Android Emulator, default API URL is `http://10.0.2.2:8000` unless `VITE_API_URL` is baked in at build time. When built with `VITE_API_URL`, the APK and `.exe` connect directly to the live Render backend from any network.)*
+*(In Android Emulator, default API URL is `http://10.0.2.2:8000` unless `VITE_API_URL` is baked in at build time; iOS Simulator and desktop default to `http://127.0.0.1:8000`. When built with `VITE_API_URL`, the `.exe`, `.apk`, and `.ipa` connect directly to the live Render backend from any network.)*
 
 ---
 

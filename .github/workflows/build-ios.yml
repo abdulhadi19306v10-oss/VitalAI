@@ -1,0 +1,94 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA (macOS)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: presentation/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: presentation
+        run: npm ci
+
+      - name: Build web assets for iOS
+        working-directory: presentation
+        env:
+          VITE_API_URL: https://vitalai-i5fb.onrender.com
+        run: npm run build
+
+      - name: Sync Capacitor iOS project
+        working-directory: presentation
+        run: npx cap sync ios
+
+      - name: Build unsigned Release app with xcodebuild
+        working-directory: presentation/ios/App
+        run: |
+          if [ -d "App.xcworkspace" ]; then
+            if [ -f "Podfile" ]; then
+              pod install
+            fi
+            xcodebuild \
+              -workspace App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
+          else
+            xcodebuild \
+              -project App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
+          fi
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R presentation/ios/App/build/Build/Products/Release-iphoneos/App.app Payload/App.app
+          zip -r -y VitalAI-iOS.ipa Payload
+          rm -rf Payload
+          ls -lh VitalAI-iOS.ipa
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VitalAI-iOS
+          path: VitalAI-iOS.ipa
+          if-no-files-found: error
+
+      - name: Attach IPA to GitHub Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" VitalAI-iOS.ipa --clobber

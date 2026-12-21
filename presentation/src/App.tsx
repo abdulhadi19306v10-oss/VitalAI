@@ -51,7 +51,14 @@ function isNativeShell(): boolean {
       Capacitor?: { isNativePlatform?: () => boolean };
     }
   ).Capacitor;
-  return cap?.isNativePlatform?.() === true || '__TAURI_INTERNALS__' in window;
+  const isStandalonePwa =
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)').matches === true;
+  return (
+    cap?.isNativePlatform?.() === true ||
+    '__TAURI_INTERNALS__' in window ||
+    isStandalonePwa
+  );
 }
 
 function getDefaultApiUrl(): string {
@@ -62,10 +69,10 @@ function getDefaultApiUrl(): string {
   if (typeof window !== 'undefined') {
     const cap = (
       window as unknown as {
-        Capacitor?: { isNativePlatform?: () => boolean };
+        Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
       }
     ).Capacitor;
-    if (cap?.isNativePlatform?.() === true) {
+    if (cap?.isNativePlatform?.() === true && cap?.getPlatform?.() === 'android') {
       return 'http://10.0.2.2:8000';
     }
   }

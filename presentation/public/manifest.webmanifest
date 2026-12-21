@@ -1,7 +1,7 @@
 {
   "name": "VitalAI Clinical Triage",
   "short_name": "VitalAI",
-  "description": "Dual-AI clinical decision support & NEWS2 triage workspace",
+  "description": "Dual-AI clinical decision support & clinical triage workspace",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#080E16",
@@ -13,6 +13,12 @@
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/icon-512.png",
